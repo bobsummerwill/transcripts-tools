@@ -182,11 +182,10 @@ PROCESSOR_ALIASES = {
 def validate_local_server():
     """Validate the llama.cpp server that local mode targets.
 
-    Local mode is served by the fixed home-lab rig (2x RTX 3090, 48GB VRAM)
-    running llama-server; this client machine only needs to reach its
-    OpenAI-compatible endpoint. The hardware requirement lives on the
-    server host, so here we verify reachability and that at least one
-    configured model is actually loaded.
+    Local mode is served by a llama.cpp llama-server running on any
+    CUDA/Apple/AMD/CPU machine (or a remote rig). This client only needs
+    to reach its OpenAI-compatible endpoint, so here we verify
+    reachability and that at least one configured model is loaded.
     """
     import urllib.request
     import urllib.error
@@ -198,7 +197,7 @@ def validate_local_server():
             served = [m.get("id") for m in _json.load(resp).get("data", [])]
     except urllib.error.URLError as e:
         print(f"ERROR: llama.cpp server not reachable at {LOCAL_BASE_URL}: {e.reason}")
-        print("The home-lab rig (2x RTX 3090) runs llama-server; make sure it is up,")
+        print("Your llama-server host may be down; make sure it is up,")
         print("or point LOCAL_BASE_URL at the right host.")
         sys.exit(1)
 

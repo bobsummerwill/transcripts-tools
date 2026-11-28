@@ -391,13 +391,14 @@ def transcribe_whisperx(audio_path, output_dir, force_cpu=False):
         torch._whisperx_patched = True
         print("  ⚠ PyTorch>=2.6: patched torch.load for pyannote compatibility")
 
-    # TF32 settings - PyTorch 2.9+ uses new API
-    if torch_version >= Version("2.9.0"):
-        torch.backends.cudnn.conv.fp32_precision = 'tf32'
-        torch.backends.cuda.matmul.fp32_precision = 'tf32'
-    else:
-        torch.backends.cuda.matmul.allow_tf32 = True
-        torch.backends.cudnn.allow_tf32 = True
+    # TF32 settings - PyTorch 2.9+ uses new API (CUDA/ROCm only)
+    if torch.cuda.is_available():
+        if torch_version >= Version("2.9.0"):
+            torch.backends.cudnn.conv.fp32_precision = 'tf32'
+            torch.backends.cuda.matmul.fp32_precision = 'tf32'
+        else:
+            torch.backends.cuda.matmul.allow_tf32 = True
+            torch.backends.cudnn.allow_tf32 = True
 
     # NOW import whisperx/pyannote (after patches applied)
     import whisperx
@@ -420,18 +421,31 @@ def transcribe_whisperx(audio_path, output_dir, force_cpu=False):
     if not hf_token:
         raise ValueError("HF_TOKEN environment variable not set")
 
-    # Setup device
+    # Setup device - vendor neutral: CUDA/ROCm, Apple Metal (MPS), Intel XPU,
+    # or CPU fallback. WhisperX (CTranslate2) supports cuda and cpu natively;
+    # on MPS/XPU we fall back to CPU for the Whisper pass and keep the
+    # accelerator for pyannote diarization where PyTorch device strings work.
     if force_cpu:
         device = "cpu"
+    elif torch.cuda.is_available():
+        device = "cuda"  # NVIDIA CUDA or AMD ROCm (both surface as torch.cuda)
+    elif getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
+        device = "mps"
+    elif getattr(torch, "xpu", None) and torch.xpu.is_available():
+        device = "xpu"
     else:
-        device = "cuda" if torch.cuda.is_available() else "cpu"
-    
+        device = "cpu"
+
+    asr_device = device if device in ("cuda", "cpu") else "cpu"
+    if device not in ("cuda", "cpu") and not force_cpu:
+        print(f"  ⚠ Whisper/CTranslate2 does not support '{device}'; ASR will run on CPU (diarization still uses {device})")
+
     model_name = "large-v3"
     language = os.environ.get("WHISPERX_LANGUAGE") or None  # None = auto-detect
-    compute_type = "float16" if device == "cuda" else "int8"
-    batch_size = 32 if device == "cuda" else 8  # Optimized for 12GB+ GPUs like RTX 5070
+    compute_type = "float16" if asr_device == "cuda" else "int8"
+    batch_size = 32 if asr_device == "cuda" else 8
     
-    print(f"  Device: {device}")
+    print(f"  Device: {device} (ASR on {asr_device})")
     print(f"  Model: {model_name}")
     print(f"  Compute type: {compute_type}")
     print(f"  Batch size: {batch_size}")
@@ -448,7 +462,7 @@ def transcribe_whisperx(audio_path, output_dir, force_cpu=False):
 
     try:
         print("  → Loading model...")
-        model = whisperx.load_model(model_name, device, compute_type=compute_type, language=language)
+        model = whisperx.load_model(model_name, asr_device, compute_type=compute_type, language=language)
         print("  → Model loaded successfully")
         print("  → Loading audio...")
         audio = whisperx.load_audio(audio_path)
@@ -461,7 +475,7 @@ def transcribe_whisperx(audio_path, output_dir, force_cpu=False):
         # is unnecessary. Raw transcription segments have correct timestamps already.
         
     except RuntimeError as e:
-        if "out of memory" in str(e).lower() and device == "cuda":
+        if "out of memory" in str(e).lower() and asr_device == "cuda":
             print(f"  ⚠ OOM with batch_size={batch_size}, retrying with batch_size=4...")
 
             # Clear memory and retry - now using gentle cleanup
@@ -477,7 +491,7 @@ def transcribe_whisperx(audio_path, output_dir, force_cpu=False):
             # Retry with smaller batch size
             try:
                 print("  → Loading model (retry with batch_size=4)...")
-                model = whisperx.load_model(model_name, device, compute_type=compute_type, language=language)
+                model = whisperx.load_model(model_name, asr_device, compute_type=compute_type, language=language)
                 if audio is None:
                     audio = whisperx.load_audio(audio_path)
                 result = model.transcribe(audio, batch_size=4, language=language)
@@ -497,7 +511,7 @@ def transcribe_whisperx(audio_path, output_dir, force_cpu=False):
                 
                 # Final retry with batch_size=1
                 print("  → Loading model (final retry with batch_size=1)...")
-                model = whisperx.load_model(model_name, device, compute_type=compute_type, language=language)
+                model = whisperx.load_model(model_name, asr_device, compute_type=compute_type, language=language)
                 if audio is None:
                     audio = whisperx.load_audio(audio_path)
                 result = model.transcribe(audio, batch_size=1, language=language)
@@ -534,7 +548,7 @@ def transcribe_whisperx(audio_path, output_dir, force_cpu=False):
         diarize_model = Pipeline.from_pretrained(
             "pyannote/speaker-diarization-3.1",
             token=hf_token
-        ).to(torch.device(device))
+        ).to(torch.device(device))  # cuda/rocm, mps (Apple), xpu (Intel), or cpu
         
         diarize_segments = diarize_model(diarize_path)
         

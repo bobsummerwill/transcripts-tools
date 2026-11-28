@@ -308,46 +308,69 @@ def test_direct_apis():
     return results
 
 
-def test_gpu_setup():
-    """Test GPU setup for the home-lab rig (dual RTX 3090)."""
-    print("\n" + "="*60)
-    print("Testing GPU SETUP (local mode requirements)")
-    print("="*60)
+def detect_accelerator():
+    """Detect the best available accelerator across vendors.
 
+    Returns:
+        Tuple (kind, detail) where kind is one of
+        'cuda' | 'rocm' | 'mps' | 'xpu' | 'cpu'.
+    """
     try:
         import torch
     except ImportError:
-        print("⚠️  PyTorch not installed - skipping GPU test")
+        return None, "PyTorch not installed"
+
+    if torch.cuda.is_available():
+        try:
+            name = torch.cuda.get_device_name(0)
+        except Exception:
+            name = "unknown CUDA device"
+        # torch.version.hip is set on ROCm builds
+        if getattr(torch.version, "hip", None):
+            return "rocm", name
+        return "cuda", name
+
+    if getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
+        return "mps", "Apple Silicon GPU"
+
+    if getattr(torch, "xpu", None) and torch.xpu.is_available():
+        try:
+            name = torch.xpu.get_device_name(0)
+        except Exception:
+            name = "unknown XPU device"
+        return "xpu", name
+
+    return "cpu", "CPU only"
+
+
+def test_gpu_setup():
+    """Report the local accelerator (any vendor); informational, not a gate.
+
+    Local *post-processing* runs on a llama.cpp server elsewhere, so the
+    local accelerator only matters for WhisperX local transcription.
+    """
+    print("\n" + "="*60)
+    print("LOCAL ACCELERATOR (informational)")
+    print("="*60)
+
+    kind, detail = detect_accelerator()
+    if kind is None:
+        print(f"⚠️  {detail} - skipping accelerator test")
         return "skipped"
 
-    if not torch.cuda.is_available():
-        print("❌ CUDA not available")
-        return False
-
-    gpu_count = torch.cuda.device_count()
-    print(f"   Found {gpu_count} GPU(s)")
-
-    if gpu_count < 2:
-        print(f"⚠️  Local mode requires 2x RTX 3090 (found {gpu_count})")
-        return "insufficient"
-
-    # Check if both are RTX 3090
-    gpus_valid = True
-    for i in range(2):
-        name = torch.cuda.get_device_name(i)
-        memory_gb = torch.cuda.get_device_properties(i).total_memory / (1024**3)
-        is_3090 = "3090" in name
-        status = "✅" if is_3090 else "⚠️"
-        print(f"   GPU {i}: {name} ({memory_gb:.1f}GB) {status}")
-        if not is_3090:
-            gpus_valid = False
-
-    if gpus_valid:
-        print("✅ Dual RTX 3090 detected - local mode supported")
-        return True
+    labels = {
+        "cuda": "NVIDIA CUDA",
+        "rocm": "AMD ROCm",
+        "mps": "Apple Metal (MPS)",
+        "xpu": "Intel XPU",
+        "cpu": "CPU (no GPU)",
+    }
+    print(f"   Detected: {labels.get(kind, kind)} - {detail}")
+    if kind == "cpu":
+        print("   ⚠️  No GPU: local WhisperX will run slowly (use --force-cpu or cloud transcribers)")
     else:
-        print("⚠️  Not dual RTX 3090 - local mode not supported")
-        return "insufficient"
+        print(f"   ✅ GPU-accelerated local transcription available via {labels.get(kind, kind)}")
+    return kind
 
 
 def test_llama_server():

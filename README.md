@@ -103,12 +103,21 @@ outputs/
 
 ## Hardware Requirements
 
+Local transcription auto-detects your accelerator: **NVIDIA CUDA**, **AMD ROCm**,
+**Apple Metal (MPS)**, **Intel XPU**, or **CPU** fallback. No specific GPU model is
+required. On MPS/XPU the Whisper pass runs on CPU (CTranslate2 limitation) while
+pyannote diarization still uses the GPU.
+
 | Mode | RAM | GPU | Disk |
 |------|-----|-----|------|
 | **CPU-only** | 8GB | None | 50GB |
-| **NVIDIA** | 16GB | 6GB+ VRAM | 50GB |
+| **NVIDIA CUDA** | 16GB | 6GB+ VRAM | 50GB |
 | **AMD ROCm** | 16GB | 6GB+ VRAM | 50GB |
+| **Apple MPS** | 16GB | Apple Silicon | 50GB |
 | **Intel XPU** | 16GB | Arc/Iris | 50GB |
+
+LLM post-processing runs on hosted APIs or a remote llama.cpp server
+(`LOCAL_BASE_URL`), so the local GPU is only needed for WhisperX transcription.
 
 ### Tested GPUs
 - NVIDIA RTX 5070 (12GB) - PyTorch 2.9.1+cu130
