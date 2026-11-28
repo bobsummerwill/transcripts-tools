@@ -103,6 +103,23 @@ python3 scripts/process_single_post_process.py transcript.md --processors gpt
 python3 scripts/process_single_post_process.py transcript.md --processors opus,sonnet,gemini,grok,qwen,deepseek,gpt
 ```
 
+## Speaker Identification
+
+Map `SPEAKER_XX` labels to real names from self-introductions in the opening minutes:
+
+```bash
+# Default: Gemini 4 Hydrogen via GEMINI_API_KEY (cheap, structured JSON output)
+python3 scripts/identify_speakers.py intermediates/<ep>/<ep>_assemblyai.md --apply
+
+# Zero-cost local alternative (home-lab llama.cpp server)
+python3 scripts/identify_speakers.py <transcript.md> --endpoint http://100.103.20.81:8080/v1 --apply
+```
+
+Produces a reviewable `speakers.json` (`{SPEAKER_XX: {name, confidence, evidence}}`)
+and, with `--apply`, a `<transcript>_named.md`. Verified live: 7/7 speakers identified
+with high confidence on the STRATO ICO AMA (all introduced themselves in the first
+3 minutes).
+
 ## Output Structure
 
 ```
