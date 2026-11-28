@@ -3,8 +3,13 @@
 # NVIDIA Driver & CUDA Runtime Installation
 # ==============================================================================
 #
-# This script installs NVIDIA drivers and CUDA runtime libraries on Ubuntu 24.04 LTS.
-# Works with any NVIDIA GPU (RTX 3090, 4090, 5070, etc.).
+# This script installs NVIDIA drivers and CUDA runtime libraries on
+# Debian/Ubuntu-based distributions. Works with any NVIDIA GPU
+# (RTX 3090, 4090, 5070, etc.).
+#
+# Arch: sudo pacman -S nvidia nvidia-utils (or nvidia-open; CUDA 12 libs via
+#       the cuda-12-x packages). Omarchy ships nvidia-dkms + nvidia-utils.
+# Fedora: sudo dnf install akmod-nvidia xorg-x11-drv-nvidia-cuda
 #
 # Usage:
 #   sudo ./scripts/install_nvidia_drivers.sh
@@ -59,7 +64,12 @@ step=$((step + 1))
 # Step 2: Install NVIDIA driver
 echo -e "${YELLOW}[${step}/${TOTAL_STEPS}] Installing NVIDIA driver from Ubuntu packages...${NC}"
 echo "This will automatically detect your GPU and install the latest compatible Ubuntu driver."
-ubuntu-drivers install
+if command -v ubuntu-drivers &>/dev/null; then
+        ubuntu-drivers install
+    else
+        echo "ubuntu-drivers not available on this distro; install the NVIDIA driver with your package manager (e.g. pacman -S nvidia / dnf install akmod-nvidia)."
+        exit 1
+    fi
 echo -e "${GREEN}✓ NVIDIA driver packages installed${NC}"
 echo ""
 step=$((step + 1))

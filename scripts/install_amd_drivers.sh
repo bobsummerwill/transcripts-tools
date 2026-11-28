@@ -3,11 +3,13 @@
 # AMD ROCm Driver Installation Script
 # ==============================================================================
 #
-# This script installs AMD ROCm drivers on Ubuntu 24.04 LTS for AMD GPUs.
+# This script installs AMD ROCm drivers on Debian/Ubuntu for AMD GPUs.
 # Supports both official ROCm GPUs (RX 7000 series, MI series) and unofficial
 # GPUs (RX 6000 series) with HSA override.
 #
 # Tested with: RX 6750 XT (Navi 22) in Razer Core X eGPU enclosure
+#
+# Arch: sudo pacman -S rocm-hip-sdk rocm-opencl-sdk (plus amdgpu firmware, already in-tree)
 #
 # Usage:
 #   sudo ./install_amd_drivers.sh

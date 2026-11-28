@@ -111,22 +111,28 @@ if [[ "$OSTYPE" == "darwin"* ]]; then
     OS_TYPE="macos"
     OS_VERSION=$(sw_vers -productVersion)
     OS_MAJOR=$(echo "$OS_VERSION" | cut -d. -f1)
-    if [ "$OS_MAJOR" -ne 14 ]; then
-        echo -e "${RED}ERROR: Unsupported macOS version (requires Sonoma 14.x)${NC}"
+    if [ "$OS_MAJOR" -lt 14 ]; then
+        echo -e "${RED}ERROR: Unsupported macOS version (requires 14 Sonoma or newer)${NC}"
         exit 1
     fi
     export PATH="/opt/homebrew/opt/python@3.12/libexec/bin:$PATH"
 elif [[ "$OSTYPE" == "linux-gnu"* ]]; then
-    OS_TYPE="ubuntu"
+    # Any Linux with python3 + venv support works; the distro only decides
+    # which system packages install_packages.sh installs.
+    if command -v pacman &>/dev/null; then
+        OS_TYPE="arch"
+    elif command -v dnf &>/dev/null; then
+        OS_TYPE="fedora"
+    else
+        OS_TYPE="debian"
+    fi
     if [ -f /etc/os-release ]; then
         source /etc/os-release
-        if [ "$ID" != "ubuntu" ] || [ "$VERSION_ID" != "24.04" ]; then
-            echo -e "${RED}ERROR: Unsupported OS (requires Ubuntu 24.04 LTS)${NC}"
-            exit 1
-        fi
+        echo "Detected distribution: ${PRETTY_NAME:-$ID $VERSION_ID}"
     fi
 else
     echo -e "${RED}ERROR: Unsupported operating system${NC}"
+    echo "Supported: macOS 14+, Arch-based, Debian/Ubuntu-based, Fedora/RHEL-based."
     exit 1
 fi
 
@@ -221,9 +227,9 @@ echo ""
 # ==============================================================================
 # Step 2: System Dependencies and AI Tools Installation
 # ==============================================================================
-# Install required system packages using appropriate package manager.
-# macOS: Uses Homebrew (brew)
-# Ubuntu: Uses apt package manager
+# Verify system packages are present (installed by install_packages.sh).
+# macOS: via Homebrew (brew)
+# Linux: via pacman / apt / dnf depending on distribution
 # These are low-level dependencies needed to build Python packages and process audio.
 # ==============================================================================
 echo -e "${YELLOW}[2/15] Checking system dependencies...${NC}"
@@ -238,7 +244,7 @@ if [ "$OS_TYPE" = "macos" ]; then
     done
     export PATH="/opt/homebrew/opt/python@3.12/libexec/bin:$PATH"
     echo -e "${GREEN}✓ System dependencies present${NC}"
-elif [ "$OS_TYPE" = "ubuntu" ]; then
+elif [ "$OS_TYPE" = "arch" ] || [ "$OS_TYPE" = "fedora" ] || [ "$OS_TYPE" = "debian" ]; then
     for cmd in ffmpeg git curl python3; do
         if ! command -v "$cmd" &>/dev/null; then
             echo -e "${RED}ERROR: $cmd not installed. Run scripts/install_packages.sh first (requires sudo).${NC}"

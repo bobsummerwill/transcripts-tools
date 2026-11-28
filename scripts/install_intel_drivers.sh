@@ -3,13 +3,15 @@
 # Intel GPU Driver Installation Script for XPU/oneAPI Support
 # ==============================================================================
 #
-# This script installs Intel GPU compute drivers on Ubuntu 24.04 LTS.
+# This script installs Intel GPU compute drivers on Debian/Ubuntu (noble).
 # Enables PyTorch XPU support via Intel Extension for PyTorch (IPEX).
 #
 # Supports: Intel Arc GPUs, Intel Iris Xe, Intel UHD Graphics,
 #           Meteor Lake, Raptor Lake, Alder Lake integrated graphics
 #
 # Tested with: Intel Meteor Lake-P [Intel Graphics] (integrated GPU)
+#
+# Arch: sudo pacman -S intel-compute-runtime level-zero (oneAPI via pacman/intel oneAPI repo)
 #
 # Usage:
 #   sudo ./install_intel_drivers.sh
