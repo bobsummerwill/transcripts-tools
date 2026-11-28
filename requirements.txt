@@ -22,7 +22,7 @@ replicate==1.0.2
 
 # AI providers for post-processing
 anthropic==0.72.1
-google-generativeai==0.8.5
+google-genai==1.41.0
 openai==1.58.1
 
 # Transcription services

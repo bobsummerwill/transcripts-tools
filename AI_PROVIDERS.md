@@ -1,7 +1,7 @@
 # AI Providers for Transcript Post-Processing
 
-Hosted post-processing uses direct Anthropic access for Opus, **OpenRouter** for Gemini/Grok/Qwen, and direct OpenAI access for GPT-5.4.
-Get your OpenRouter key from: https://openrouter.ai/keys and your Anthropic key from the Anthropic Console.
+Hosted post-processing uses direct Anthropic access for Opus/Sonnet, the **direct Google Gemini API** for Gemini, **OpenRouter** for Grok/Qwen/DeepSeek, and direct OpenAI access for GPT-6.2 Sol.
+Get your OpenRouter key from: https://openrouter.ai/keys, your Anthropic key from the Anthropic Console, and your Gemini key from https://aistudio.google.com/apikey.
 
 **Local Mode**: 5 models run locally via ollama on dual RTX 3090s (48GB).
 
@@ -9,11 +9,13 @@ Get your OpenRouter key from: https://openrouter.ai/keys and your Anthropic key 
 
 | Processor | Model | Route | Model ID | Context | Weights |
 |-----------|-------|-------|----------|---------|---------|
-| **opus** | Claude Opus | Direct Anthropic API | `claude-opus-4-1-20250805` | 200K | Closed |
-| **gemini** | Gemini 3.1 Pro | OpenRouter | `google/gemini-3.1-pro-preview` | 1M | Closed |
-| **grok** | Grok 4 | OpenRouter | `x-ai/grok-4` | 256K | Closed |
-| **qwen** | Qwen3.5 Plus | OpenRouter | `qwen/qwen3.5-plus-02-15` | 1M | Open |
-| **gpt** | GPT-5.4 | Direct OpenAI API | `gpt-5.4` | 1.05M | Closed |
+| **opus** | Claude Opus 5.5 | Direct Anthropic API | `claude-opus-5-5` | 1M | Closed |
+| **sonnet** | Claude Sonnet 5.5 | Direct Anthropic API | `claude-sonnet-5-5` | 1M | Closed |
+| **gemini** | Gemini 4 Neon | Direct Google Gemini API | `gemini-4-neon` | 1M | Closed |
+| **grok** | Grok 4.7 | OpenRouter | `x-ai/grok-4.7` | 500K | Closed |
+| **qwen** | Qwen3.8 Max | OpenRouter | `qwen/qwen3.8-max` | 1M | Open |
+| **deepseek** | DeepSeek V4.1 Flash | OpenRouter | `deepseek/deepseek-flash` | 1M | Open |
+| **gpt** | GPT-6.2 Sol | Direct OpenAI API | `gpt-6.2-sol` | 1M+ | Closed |
 
 ## Local Models (ollama, fit on 48GB)
 
@@ -28,8 +30,9 @@ Get your OpenRouter key from: https://openrouter.ai/keys and your Anthropic key 
 ## Setup
 
 ### 1. Get Hosted API Keys
-Sign up at https://openrouter.ai and create an API key for `gemini`, `grok`, and `qwen`.
-Get an Anthropic API key for `opus`.
+Sign up at https://openrouter.ai and create an API key for `grok`, `qwen`, and `deepseek`.
+Get an Anthropic API key for `opus`/`sonnet`.
+Get a Gemini API key (https://aistudio.google.com/apikey) for `gemini`.
 Get an OpenAI API key for `gpt`.
 
 ### 2. Configure Environment
@@ -55,11 +58,11 @@ python3 scripts/test_ai_providers.py
 # Single processor
 python3 scripts/process_single_post_process.py transcript.md --processors opus
 
-# GPT-5.4 via direct OpenAI API
+# GPT-6.2 Sol via direct OpenAI API
 python3 scripts/process_single_post_process.py transcript.md --processors gpt
 
 # All hosted processors
-python3 scripts/process_single_post_process.py transcript.md --processors opus,gemini,grok,qwen,gpt
+python3 scripts/process_single_post_process.py transcript.md --processors opus,sonnet,gemini,grok,qwen,deepseek,gpt
 
 # Explicit hosted mode
 python3 scripts/process_single_post_process.py transcript.md --processors grok,gpt --mode hosted
@@ -85,14 +88,6 @@ python3 scripts/process_single_post_process.py transcript.md --processors glm,de
 - ollama installed and running (`ollama serve`)
 - Models pulled (see Local Model Setup below)
 
-### Test Context Limits
-```bash
-python3 scripts/test_context_limits.py --providers opus,gemini,grok,qwen,gpt
-python3 scripts/test_context_limits.py --providers all
-```
-
-`test_context_limits.py` covers all supported hosted post-processors, including direct OpenAI `gpt`.
-
 ## Model Details
 
 ### Claude Opus (`opus`)
@@ -100,25 +95,40 @@ python3 scripts/test_context_limits.py --providers all
 - **Best For**: Premium quality, nuanced understanding
 - **Notes**: Uses `ANTHROPIC_API_KEY` only; no OpenRouter fallback
 
-### Grok 4 (`grok`)
-- **Context**: 256K tokens
+### Claude Opus 5.5 (`opus`)
+- **Context**: 1M tokens, 128K output
+- **Best For**: Premium quality, nuanced understanding
+- **Notes**: Uses `ANTHROPIC_API_KEY` only; no OpenRouter fallback
+
+### Claude Sonnet 5.5 (`sonnet`)
+- **Context**: 1M tokens, 128K output
+- **Best For**: Fast, high-quality cleanup at half the Opus price
+- **Notes**: Uses `ANTHROPIC_API_KEY` only; no OpenRouter fallback
+
+### Gemini 4 Neon (`gemini`)
+- **Context**: 1M tokens, large output
+- **Best For**: Very long documents, technical content
+- **Notes**: Direct Google Gemini API via `GEMINI_API_KEY` (google-genai SDK); override with `GEMINI_MODEL` (e.g. `gemini-4-hydrogen`)
+
+### Grok 4.7 (`grok`)
+- **Context**: 500K tokens
 - **Best For**: Complex reasoning, high benchmark performance
 - **Notes**: Uses internal reasoning that consumes output tokens
 
-### Gemini 3.1 Pro (`gemini`)
-- **Context**: 1M tokens, 64K output
-- **Best For**: Very long documents, technical content
-- **Notes**: Dynamic thinking by default
-
-### Qwen3.5 Plus (`qwen`)
+### Qwen3.8 Max (`qwen`)
 - **Context**: 1M tokens
 - **Best For**: Multilingual content, agentic tasks
-- **Notes**: 397B MoE (17B active), open weights, 201 languages
+- **Notes**: Open weights
 
-### GPT-5.4 (`gpt`)
-- **Context**: 1.05M tokens, 128K output
+### DeepSeek V4.1 Flash (`deepseek`)
+- **Context**: 1M tokens
+- **Best For**: Ultra-cheap bulk post-processing
+- **Notes**: Peak $0.30/$1.20 per 1M tokens; off-peak half price
+
+### GPT-6.2 Sol (`gpt`)
+- **Context**: 1M+ tokens, 128K output
 - **Best For**: OpenAI-native transcript cleanup
-- **Notes**: Uses direct OpenAI API via `OPENAI_API_KEY`
+- **Notes**: Uses direct OpenAI API via `OPENAI_API_KEY`; override with `OPENAI_MODEL` (e.g. `gpt-6.2-astra`)
 
 ## Recommendations
 
@@ -130,11 +140,13 @@ python3 scripts/test_context_limits.py --providers all
 All 5 hosted models have sufficient context for typical transcripts.
 
 ### Best Quality
-1. **Claude Opus** - Consistently Tier 1 in 13/15 episodes
-2. **Grok 4** - Strong benchmark performance
-3. **Gemini 3.1 Pro** - Reliable, good for long content
-4. **GPT-5.4** - OpenAI-native option with very large context
-5. **Qwen3.5 Plus** - New, under evaluation
+1. **Claude Opus 5.5** - Successor to the Opus that was consistently Tier 1
+2. **Claude Sonnet 5.5** - Near-Opus quality at half the price
+3. **Gemini 4 Neon** - Reliable, good for long content
+4. **GPT-6.2 Sol** - OpenAI-native option with very large context
+5. **Grok 4.7** - Strong benchmark performance
+6. **Qwen3.8 Max** - Open weights, multilingual
+7. **DeepSeek V4.1 Flash** - Cheapest respectable quality
 
 ## OpenRouter Benefits
 
@@ -171,4 +183,4 @@ python3 scripts/process_single_post_process.py transcript.md --processors glm --
 python3 scripts/process_single_post_process.py transcript.md --processors deepseek-local --mode local
 ```
 
-*Document last updated: February 2026*
+*Document last updated: November 2026*

@@ -12,24 +12,39 @@ import subprocess
 
 # OpenRouter model IDs (same as in process_single_post_process.py)
 OPENROUTER_MODELS = {
-    'gemini': ('google/gemini-3.1-pro-preview', 'Gemini 3.1 Pro'),
-    'grok': ('x-ai/grok-4', 'Grok 4'),
-    'qwen': ('qwen/qwen3.5-plus-02-15', 'Qwen3.5 Plus'),
+    'grok': ('x-ai/grok-4.7', 'Grok 4.7'),
+    'qwen': ('qwen/qwen3.8-max', 'Qwen3.8 Max'),
+    'deepseek': ('deepseek/deepseek-flash', 'DeepSeek V4.1 Flash'),
 }
 
 ANTHROPIC_DIRECT_MODELS = {
     'opus': {
-        'model_id': 'claude-opus-4-1-20250805',
-        'display_name': 'Claude Opus',
+        'model_id': 'claude-opus-5-5',
+        'display_name': 'Claude Opus 5.5',
         'env_var': 'ANTHROPIC_API_KEY',
+        'max_output_tokens': 20,
+    },
+    'sonnet': {
+        'model_id': 'claude-sonnet-5-5',
+        'display_name': 'Claude Sonnet 5.5',
+        'env_var': 'ANTHROPIC_API_KEY',
+        'max_output_tokens': 20,
+    },
+}
+
+GOOGLE_DIRECT_MODELS = {
+    'gemini': {
+        'model_id': 'gemini-4-neon',
+        'display_name': 'Gemini 4 Neon',
+        'env_var': 'GEMINI_API_KEY',
         'max_output_tokens': 20,
     },
 }
 
 DIRECT_API_MODELS = {
     'gpt': {
-        'model_id': 'gpt-5.4',
-        'display_name': 'GPT-5.4',
+        'model_id': 'gpt-6.2-sol',
+        'display_name': 'GPT-6.2 Sol',
         'env_var': 'OPENAI_API_KEY',
         'base_url': 'https://api.openai.com/v1',
         'token_param': 'max_completion_tokens',
@@ -154,6 +169,60 @@ def test_anthropic_direct_apis():
             continue
 
         results[processor_name] = test_anthropic_direct_model(api_key, processor_name, config)
+
+    return results
+
+
+def test_google_direct_model(api_key, processor_name, config):
+    """Test a single model via the direct Google Gemini API."""
+    model_id = config['model_id']
+    display_name = config['display_name']
+
+    print(f"\n  Testing {processor_name.upper()} ({display_name})...")
+    print(f"    Model: {model_id}")
+
+    try:
+        from google import genai
+        client = genai.Client(api_key=api_key)
+
+        response = client.models.generate_content(
+            model=model_id,
+            contents=[{"role": "user", "parts": [{"text": "Say 'hello' in one word"}]}],
+            config={"max_output_tokens": config['max_output_tokens']},
+        )
+
+        text = ""
+        candidates = getattr(response, "candidates", None)
+        if candidates:
+            parts = getattr(candidates[0].content, "parts", None) if getattr(candidates[0], "content", None) else None
+            if parts:
+                text = "".join(getattr(part, "text", "") or "" for part in parts)
+        print("    ✅ Connected successfully")
+        print(f"    Response: {text[:50]}")
+        return True
+    except Exception as e:
+        print(f"    ❌ Error: {e}")
+        return False
+
+
+def test_google_direct_apis():
+    """Test direct Google Gemini API models."""
+    print("\n" + "="*60)
+    print("AI POST-PROCESSING PROVIDERS (direct Google Gemini API)")
+    print("="*60)
+
+    results = {}
+
+    for processor_name, config in GOOGLE_DIRECT_MODELS.items():
+        env_var = config['env_var']
+        api_key = os.environ.get(env_var)
+        if not api_key:
+            print(f"\n  Testing {processor_name.upper()} ({config['display_name']})...")
+            print(f"    ⚠️  {env_var} not set - skipping")
+            results[processor_name] = "skipped"
+            continue
+
+        results[processor_name] = test_google_direct_model(api_key, processor_name, config)
 
     return results
 
@@ -422,7 +491,7 @@ def main():
     print("="*60)
     print("AI Provider Connectivity Test")
     print("="*60)
-    print("Hosted: direct Anthropic (opus) + OpenRouter (gemini, grok, qwen) + direct OpenAI (gpt)")
+    print("Hosted: direct Anthropic (opus, sonnet) + direct Google (gemini) + OpenRouter (grok, qwen, deepseek) + direct OpenAI (gpt)")
     print("Local:  5 models via ollama (requires 2x RTX 3090 / 48GB)")
     print("        glm, deepseek-local, qwen-local, mistral-local, llama-local")
     print("="*60)
@@ -451,6 +520,7 @@ def main():
 
     # Test Anthropic direct models
     results.update(test_anthropic_direct_apis())
+    results.update(test_google_direct_apis())
 
     # Test OpenRouter connection first
     api_key, _ = test_openrouter()

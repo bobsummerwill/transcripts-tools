@@ -35,13 +35,17 @@ export OPENROUTER_API_KEY=""
 # ==============================================================================
 # GPT uses the direct OpenAI API instead of OpenRouter in the current scripts.
 
-# OpenAI (`gpt` -> GPT-5.4 direct API)
+# OpenAI (`gpt` -> GPT-6.2 Sol direct API)
 # Get key from: https://platform.openai.com/api-keys
 export OPENAI_API_KEY=""
 
-# Anthropic (`opus` -> Claude Opus direct API, required for opus)
+# Anthropic (`opus` -> Claude Opus 5.5, `sonnet` -> Claude Sonnet 5.5, direct API)
 # Get key from: https://console.anthropic.com/settings/keys
 export ANTHROPIC_API_KEY=""
+
+# Google Gemini (`gemini` -> Gemini 4 Neon direct API via google-genai)
+# Get key from: https://aistudio.google.com/apikey
+export GEMINI_API_KEY=""
 
 # ==============================================================================
 # OPTIONAL: Transcription Service API Keys
@@ -77,7 +81,11 @@ if [ -n "$OPENAI_API_KEY" ] && [ "$OPENAI_API_KEY" != "" ]; then
 fi
 
 if [ -n "$ANTHROPIC_API_KEY" ] && [ "$ANTHROPIC_API_KEY" != "" ]; then
-  echo "  ANTHROPIC_API_KEY: SET (opus direct Anthropic API)"
+  echo "  ANTHROPIC_API_KEY: SET (opus/sonnet direct Anthropic API)"
+fi
+
+if [ -n "$GEMINI_API_KEY" ] && [ "$GEMINI_API_KEY" != "" ]; then
+  echo "  GEMINI_API_KEY: SET (gemini direct Google Gemini API)"
 fi
 
 if [ -n "$ASSEMBLYAI_API_KEY" ] && [ "$ASSEMBLYAI_API_KEY" != "" ]; then

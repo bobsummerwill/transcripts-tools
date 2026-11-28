@@ -701,22 +701,23 @@ def transcribe_assemblyai(audio_path, output_dir):
     audio_file_path = Path(audio_path)
     
     print(f"  Uploading and transcribing...")
-    
+
     config = aai.TranscriptionConfig(
+        # Latest flagship model, with Universal-2 fallback
+        speech_model="assemblyai-stt-3-7",
+        fallback_speech_model="universal-2",
+        language_detection=True,
         speaker_labels=True,
         speakers_expected=None,
         format_text=True,  # Auto-format for readability
         punctuate=True,
         disfluencies=False,
     )
-    
+
     transcriber = aai.Transcriber()
+    # transcribe() blocks until the transcript reaches a terminal status.
     transcript = transcriber.transcribe(str(audio_file_path), config=config)
-    
-    print(f"  Processing...")
-    while transcript.status not in [aai.TranscriptStatus.completed, aai.TranscriptStatus.error]:
-        time.sleep(5)
-    
+
     if transcript.status == aai.TranscriptStatus.error:
         raise RuntimeError(f"Transcription failed: {transcript.error}")
     
@@ -726,8 +727,12 @@ def transcribe_assemblyai(audio_path, output_dir):
     
     if transcript.utterances:
         for utterance in transcript.utterances:
-            speaker_num = ord(utterance.speaker) - ord('A')
-            speaker_label = f"SPEAKER_{speaker_num:02d}"
+            # Speaker labels are letters ("A", "B", ...); map to SPEAKER_XX.
+            try:
+                speaker_num = ord(utterance.speaker[0]) - ord('A')
+                speaker_label = f"SPEAKER_{speaker_num:02d}"
+            except (TypeError, IndexError):
+                speaker_label = 'SPEAKER_UNKNOWN'
             start_time = utterance.start / 1000.0  # Convert ms to seconds
             
             if speaker_label != current_speaker:

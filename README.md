@@ -55,15 +55,17 @@ python3 scripts/process_single_transcribe_and_diarize.py audio.mp3 --transcriber
 
 ## AI Post-Processors
 
-Hosted post-processing uses direct Anthropic access for Opus, **OpenRouter** for Gemini/Grok/Qwen, and direct OpenAI access for GPT-5.4. See [AI_PROVIDERS.md](AI_PROVIDERS.md) for details.
+Hosted post-processing uses direct Anthropic access for Opus/Sonnet, the **direct Google Gemini API** for Gemini, **OpenRouter** for Grok/Qwen/DeepSeek, and direct OpenAI access for GPT-6.2 Sol. See [AI_PROVIDERS.md](AI_PROVIDERS.md) for details.
 
 | Processor | Model | Context | Best For |
 |-----------|-------|---------|----------|
-| **opus** | Claude Opus | 200K | Premium quality, complex reasoning |
-| **gemini** | Gemini 3.1 Pro | 1M | Very long documents, technical |
-| **grok** | Grok 4 | 256K | High benchmark performance |
-| **qwen** | Qwen3.5 Plus | 1M | Multilingual, open weights |
-| **gpt** | GPT-5.4 | 1.05M | OpenAI-native post-processing |
+| **opus** | Claude Opus 5.5 | 1M | Premium quality, complex reasoning |
+| **sonnet** | Claude Sonnet 5.5 | 1M | Fast, high quality, cheaper |
+| **gemini** | Gemini 4 Neon | 1M | Long documents, technical |
+| **grok** | Grok 4.7 | 500K | High benchmark performance |
+| **qwen** | Qwen3.8 Max | 1M | Multilingual, open weights |
+| **deepseek** | DeepSeek V4.1 Flash | 1M | Ultra-cheap bulk runs |
+| **gpt** | GPT-6.2 Sol | 1M+ | OpenAI-native post-processing |
 
 ### Post-Processing Commands
 
@@ -71,11 +73,11 @@ Hosted post-processing uses direct Anthropic access for Opus, **OpenRouter** for
 # Single processor
 python3 scripts/process_single_post_process.py transcript.md --processors opus
 
-# GPT-5.4 via direct OpenAI API
+# GPT-6.2 Sol via direct OpenAI API
 python3 scripts/process_single_post_process.py transcript.md --processors gpt
 
 # All hosted processors
-python3 scripts/process_single_post_process.py transcript.md --processors opus,gemini,grok,qwen,gpt
+python3 scripts/process_single_post_process.py transcript.md --processors opus,sonnet,gemini,grok,qwen,deepseek,gpt
 ```
 
 ## Output Structure

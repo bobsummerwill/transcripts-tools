@@ -26,11 +26,13 @@ from common import (Colors, success, failure, skip, validate_api_key,
 # ┌───────────┬─────────────────────┬───────────────────────────────────┬─────────┐
 # │ Processor │ Model               │ Provider Route                    │ Context │
 # ├───────────┼─────────────────────┼───────────────────────────────────┼─────────┤
-# │ opus      │ Claude Opus         │ Direct Anthropic API              │ 200K    │
-# │ gemini    │ Gemini 3.1 Pro      │ OpenRouter                        │ 1M      │
-# │ grok      │ Grok 4              │ OpenRouter                        │ 256K    │
-# │ qwen      │ Qwen3.5 Plus        │ OpenRouter                        │ 1M      │
-# │ gpt       │ GPT-5.4             │ Direct OpenAI API                 │ 1.05M   │
+# │ opus      │ Claude Opus 5.5     │ Direct Anthropic API              │ 1M      │
+# │ sonnet    │ Claude Sonnet 5.5   │ Direct Anthropic API              │ 1M      │
+# │ gemini    │ Gemini 4 Neon       │ Direct Google Gemini API          │ 1M      │
+# │ grok      │ Grok 4.7            │ OpenRouter                        │ 500K    │
+# │ qwen      │ Qwen3.8 Max         │ OpenRouter                        │ 1M      │
+# │ deepseek  │ DeepSeek V4.1 Flash │ OpenRouter                        │ 1M      │
+# │ gpt       │ GPT-6.2 Sol         │ Direct OpenAI API                 │ 1M+     │
 # └───────────┴─────────────────────┴───────────────────────────────────┴─────────┘
 #
 # LOCAL MODELS (ollama, fit on 48GB):
@@ -47,17 +49,19 @@ from common import (Colors, success, failure, skip, validate_api_key,
 # See AI_PROVIDERS.md for full documentation.
 # ============================================================================
 
+# OpenRouter-routed models (single OPENROUTER_API_KEY).
+# Gemini goes direct via the google-genai SDK instead (see GOOGLE_DIRECT_CONFIG).
 OPENROUTER_MODELS = {
-    'gemini': 'google/gemini-3.1-pro-preview',     # Gemini 3.1 Pro - 1M context
-    'grok': 'x-ai/grok-4',                         # Grok 4 - 256K context
-    'qwen': 'qwen/qwen3.5-plus-02-15',            # Qwen3.5 Plus - 1M context
+    'grok': 'x-ai/grok-4.7',            # Grok 4.7 - 500K context, $2/$6
+    'qwen': 'qwen/qwen3.8-max',          # Qwen3.8 Max - 1M context, $2/$6
+    'deepseek': 'deepseek/deepseek-flash',  # DeepSeek V4.1 Flash - 1M context, $0.30/$1.20
 }
 
 # Max output tokens per model (some models need higher limits)
 OPENROUTER_MAX_TOKENS = {
-    'gemini': 64000,    # Gemini supports 64K output
     'grok': 32768,      # Grok uses internal reasoning, needs more tokens
-    'qwen': 64000,      # Qwen3.5 Plus supports large output
+    'qwen': 64000,      # Qwen3.8 Max supports large output
+    'deepseek': 64000,  # DeepSeek V4.1 Flash supports large output
     'default': 8192,    # Default for others
 }
 
@@ -74,7 +78,7 @@ LOCAL_MODELS = {
 
 # Models that require hosted APIs (no local option for 48GB)
 HOSTED_ONLY_MODELS = {
-    'opus', 'gemini', 'grok', 'qwen', 'gpt',
+    'opus', 'sonnet', 'gemini', 'grok', 'qwen', 'deepseek', 'gpt',
 }
 
 # Direct API endpoints (bypass OpenRouter for specific providers)
@@ -83,7 +87,7 @@ DIRECT_API_CONFIG = {
     'gpt': {
         'env_var': 'OPENAI_API_KEY',
         'base_url': 'https://api.openai.com/v1',
-        'model_id': 'gpt-5.4',
+        'model_id': os.environ.get('OPENAI_MODEL', 'gpt-6.2-sol'),
         'max_output_tokens': 128000,
         'token_param': 'max_completion_tokens',
     },
@@ -94,8 +98,25 @@ DIRECT_API_CONFIG = {
 ANTHROPIC_DIRECT_CONFIG = {
     'opus': {
         'env_var': 'ANTHROPIC_API_KEY',
-        'model_id': os.environ.get('ANTHROPIC_MODEL', 'claude-opus-4-1-20250805'),
-        'max_output_tokens': int(os.environ.get('ANTHROPIC_MAX_TOKENS', '32000')),
+        'model_id': os.environ.get('ANTHROPIC_MODEL', 'claude-opus-5-5'),
+        'max_output_tokens': int(os.environ.get('ANTHROPIC_MAX_TOKENS', '128000')),
+    },
+    'sonnet': {
+        'env_var': 'ANTHROPIC_API_KEY',
+        'model_id': os.environ.get('ANTHROPIC_SONNET_MODEL', 'claude-sonnet-5-5'),
+        'max_output_tokens': int(os.environ.get('ANTHROPIC_MAX_TOKENS', '128000')),
+    },
+}
+
+# Direct Google Gemini config via the google-genai SDK (GEMINI_API_KEY).
+# Preferred over OpenRouter: no middleman, paid-tier model access
+# (gemini-4-neon / gemini-4-hydrogen), and your Google AI subscription
+# monthly API credits apply.
+GOOGLE_DIRECT_CONFIG = {
+    'gemini': {
+        'env_var': 'GEMINI_API_KEY',
+        'model_id': os.environ.get('GEMINI_MODEL', 'gemini-4-neon'),
+        'max_output_tokens': int(os.environ.get('GEMINI_MAX_TOKENS', '65536')),
     },
 }
 
@@ -103,6 +124,9 @@ PROCESSOR_ALIASES = {
     'gpt54': 'gpt',
     'gpt-5.4': 'gpt',
     'gpt5.4': 'gpt',
+    'gpt62': 'gpt',
+    'gpt-6.2': 'gpt',
+    'gpt6.2': 'gpt',
 }
 
 
@@ -443,13 +467,15 @@ def process_with_openrouter(transcript, api_key, processor):
     Args:
         transcript: The raw transcript text to process
         api_key: OpenRouter API key
-        processor: Processor name (gemini, grok, qwen)
+        processor: Processor name (grok, qwen, deepseek)
 
     Returns:
         Processed transcript text
     """
     if processor in ANTHROPIC_DIRECT_CONFIG:
         raise ValueError(f"{processor} uses the direct Anthropic API only; set ANTHROPIC_API_KEY")
+    if processor in GOOGLE_DIRECT_CONFIG:
+        raise ValueError(f"{processor} uses the direct Google Gemini API only; set GEMINI_API_KEY")
 
     try:
         from openai import OpenAI
@@ -486,8 +512,8 @@ def process_with_openrouter(transcript, api_key, processor):
         stream=True,
         # OpenRouter-specific headers can be passed via extra_headers if needed
         extra_headers={
-            "HTTP-Referer": "https://github.com/strato-net/strato-transcripts",
-            "X-Title": "Strato Transcripts"
+            "HTTP-Referer": "https://github.com/bobsummerwill/transcripts-tools",
+            "X-Title": "transcripts-tools"
         }
     )
 
@@ -596,6 +622,55 @@ def process_with_anthropic_direct(transcript, api_key, processor):
         ],
     ) as stream:
         for text in stream.text_stream:
+            if text:
+                result += text
+                chunk_count += 1
+                if chunk_count % 100 == 0:
+                    print(".", end='', flush=True)
+
+    print(" ✓")
+    return result
+
+
+def process_with_google_direct(transcript, api_key, processor):
+    """Process transcript using the direct Google Gemini API via google-genai streaming."""
+    config = GOOGLE_DIRECT_CONFIG.get(processor)
+    if not config:
+        raise ValueError(f"No Google direct API config for processor: {processor}")
+
+    try:
+        from google import genai
+    except ImportError:
+        raise ImportError("google-genai package not installed. Install with: pip install google-genai")
+
+    client = genai.Client(api_key=api_key)
+    prompt = build_prompt(transcript)
+
+    print(f"      Processing (direct Google Gemini API): ", end='', flush=True)
+
+    result = ""
+    chunk_count = 0
+
+    stream = client.models.generate_content_stream(
+        model=config['model_id'],
+        contents=[
+            {"role": "user", "parts": [{"text": prompt}]},
+        ],
+        config={
+            "system_instruction": SYSTEM_PROMPT,
+            "max_output_tokens": config['max_output_tokens'],
+        },
+    )
+
+    for chunk in stream:
+        candidates = getattr(chunk, "candidates", None)
+        if not candidates:
+            continue
+        parts = getattr(candidates[0].content, "parts", None) if getattr(candidates[0], "content", None) else None
+        if not parts:
+            continue
+        for part in parts:
+            text = getattr(part, "text", None)
             if text:
                 result += text
                 chunk_count += 1
@@ -733,6 +808,8 @@ def process_single_combination(transcript_path, provider, api_keys, mode='hosted
             corrected = process_with_local_model(transcript, provider)
         elif provider in api_keys.get('anthropic', {}):
             corrected = process_with_anthropic_direct(transcript, api_keys['anthropic'][provider], provider)
+        elif provider in api_keys.get('google', {}):
+            corrected = process_with_google_direct(transcript, api_keys['google'][provider], provider)
         elif provider in api_keys.get('direct', {}):
             # Use direct API if available (better for newly released models)
             corrected = process_with_direct_api(transcript, api_keys['direct'][provider], provider)
@@ -811,7 +888,7 @@ def main():
     
     parser.add_argument("transcripts", nargs='+', help="Transcript file path(s)")
     parser.add_argument("--processors", required=True,
-                       help="Comma-separated list of processors. Hosted: opus,gemini,grok,qwen,gpt (aliases: gpt54,gpt-5.4). Local-only: glm,deepseek-local,qwen-local,mistral-local,llama-local")
+                       help="Comma-separated processors. Hosted: opus,sonnet,gemini,grok,qwen,deepseek,gpt. Local-only: glm,deepseek-local,qwen-local,mistral-local,llama-local")
     parser.add_argument("--mode", choices=['hosted', 'local'], default='hosted',
                        help="Run models via hosted APIs (OpenRouter/direct, default) or locally via ollama (local)")
     parser.add_argument("--parallel", type=int, default=0, metavar='N',
@@ -823,8 +900,8 @@ def main():
     processors = [PROCESSOR_ALIASES.get(p.strip(), p.strip()) for p in args.processors.split(',')]
     # All valid processor names (hosted + local-only)
     valid_processors = {
-        # Hosted (OpenRouter + direct API)
-        'opus', 'gemini', 'grok', 'qwen', 'gpt',
+        # Hosted (direct Anthropic / direct Google / OpenRouter + direct API)
+        'opus', 'sonnet', 'gemini', 'grok', 'qwen', 'deepseek', 'gpt',
         # Local-only (ollama) - models that fit on 48GB
         'glm', 'deepseek-local', 'qwen-local', 'mistral-local', 'llama-local',
     }
@@ -878,8 +955,8 @@ def main():
             print(f"Use --mode local to run these.")
             sys.exit(1)
 
-        # Check for direct Anthropic API keys. Opus must use Anthropic directly;
-        # it must not fall back to OpenRouter.
+        # Check for direct Anthropic API keys. Opus/Sonnet use Anthropic directly;
+        # they must not fall back to OpenRouter.
         api_keys['anthropic'] = {}
         anthropic_key_errors = []
         for proc in processors:
@@ -890,6 +967,25 @@ def main():
                     api_keys['anthropic'][proc] = anthropic_key
                 else:
                     anthropic_key_errors.append((proc, env_var))
+
+        # Check for direct Google Gemini API key (gemini).
+        api_keys['google'] = {}
+        google_key_errors = []
+        for proc in processors:
+            if proc in GOOGLE_DIRECT_CONFIG:
+                env_var = GOOGLE_DIRECT_CONFIG[proc]['env_var']
+                google_key = os.environ.get(env_var, '').strip()
+                if google_key:
+                    api_keys['google'][proc] = google_key
+                else:
+                    google_key_errors.append((proc, env_var))
+
+        if google_key_errors:
+            print()
+            for proc, env_var in google_key_errors:
+                print(f"Error: {proc} requires {env_var} to be set.")
+            print("Gemini uses the direct Google Gemini API only and does not fall back to OpenRouter.")
+            sys.exit(1)
 
         if anthropic_key_errors:
             print()
@@ -920,6 +1016,7 @@ def main():
         requires_openrouter = [
             p for p in processors
             if p not in api_keys['direct'] and p not in api_keys['anthropic']
+            and p not in api_keys['google']
         ]
         if requires_openrouter:
             openrouter_key, error = validate_api_key('OPENROUTER_API_KEY')
@@ -937,6 +1034,9 @@ def main():
             if proc in api_keys.get('anthropic', {}):
                 config = ANTHROPIC_DIRECT_CONFIG[proc]
                 print(f"  {proc}: {config['model_id']} (direct Anthropic API via {config['env_var']})")
+            elif proc in api_keys.get('google', {}):
+                config = GOOGLE_DIRECT_CONFIG[proc]
+                print(f"  {proc}: {config['model_id']} (direct Google Gemini API via {config['env_var']})")
             elif proc in api_keys.get('direct', {}):
                 config = DIRECT_API_CONFIG[proc]
                 print(f"  {proc}: {config['model_id']} (direct API via {config['env_var']})")
