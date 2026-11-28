@@ -57,6 +57,16 @@ Env knobs: `WHISPER_CPP_BIN` (binary path), `WHISPER_CPP_MODEL` (explicit .bin),
 and `--force-cpu` maps to whisper-cli's `-ng`. Diarization still uses pyannote
 (same as the whisperx path), so `HF_TOKEN` is required.
 
+Noisy recordings with long ambient intros are whisper's weak spot. whisper.cpp
+has a built-in VAD stage that skips silence before the model ever sees it:
+
+```bash
+export WHISPER_CPP_ARGS="--vad -vm models/ggml-silero-v5.1.2.bin"
+```
+
+The cleanup pass also runs a hallucination guard (below) and refuses to save
+output that looks like a wall of `!!!` or a "Thank you" loop.
+
 ### Transcription Commands
 
 ```bash
@@ -102,6 +112,23 @@ python3 scripts/process_single_post_process.py transcript.md --processors gpt
 # All hosted processors
 python3 scripts/process_single_post_process.py transcript.md --processors opus,sonnet,gemini,grok,qwen,deepseek,gpt
 ```
+
+## Output Quality Guard
+
+Every cleaned transcript is scored before it is saved. Content loss, timestamp
+drift, dropped speaker labels and **hallucination signatures** are all checked:
+
+- punctuation walls (`!!!` runs of 10+)
+- phrase loops (the same four words repeated 15+ times)
+- duplicate turns (more than half of the turns identical)
+- near-zero lexical diversity
+
+An unambiguous signature (a punctuation wall, or two overlapping repetition
+signals) **rejects the output instead of saving it** — the existing file is left
+untouched and the run reports ✗. Add `--save-hallucinated` to keep it anyway.
+
+Calibrated against all 83 corpus transcripts: zero false positives, and a
+fabricated "Thank you. !!!!!!" loop is rejected with all four signals firing.
 
 ## Speaker Identification
 

@@ -426,6 +426,44 @@ def build_prompt(transcript):
     return INSTRUCTION_TEMPLATE.format(transcript=transcript)
 
 
+def _text_len(value):
+    """Length of a streamed text field, tolerating str/None/list shapes."""
+    if isinstance(value, str):
+        return len(value)
+    if isinstance(value, list):
+        return sum(len(v) for v in value if isinstance(v, str))
+    return 0
+
+
+def _raise_if_empty_stream(result, api_label, reasoning_chars=0,
+                           finish_reason=None, thoughts_tokens=0):
+    """Fail loudly when a stream produced no content but the model did work.
+
+    Reasoning models that write only to reasoning_content (or that spend their
+    whole budget thinking) otherwise look like a silent empty result. See
+    issue #3.
+    """
+    if result:
+        return
+
+    hints = []
+    if reasoning_chars:
+        hints.append(
+            f"the model wrote {reasoning_chars} chars to reasoning_content "
+            "(thinking is deliberately not saved to transcripts)"
+        )
+    if thoughts_tokens:
+        hints.append(f"the model spent {thoughts_tokens} tokens thinking and emitted no answer")
+    if finish_reason:
+        hints.append(f"finish_reason={finish_reason!r}")
+    detail = "; ".join(hints) if hints else "the stream carried no text at all"
+
+    raise RuntimeError(
+        f"{api_label} returned empty content — {detail}. "
+        "If this is a reasoning model, use the non-reasoning variant (see issue #3)."
+    )
+
+
 def process_with_local_model(transcript, processor):
     """Process transcript using a local llama.cpp server via its
     OpenAI-compatible API (llama-server), with streaming.
@@ -464,19 +502,28 @@ def process_with_local_model(transcript, processor):
         stream=True,
     )
 
+    reasoning_chars = 0
+    finish_reason = None
+
     for chunk in stream:
         if chunk.choices:
-            delta = chunk.choices[0].delta
+            choice = chunk.choices[0]
+            delta = choice.delta
             # Only capture content, NOT reasoning_content (chain-of-thought
             # which pollutes transcripts; llama.cpp exposes it separately).
+            # It is counted so an empty answer can be explained.
+            reasoning_chars += _text_len(getattr(delta, "reasoning_content", None))
             text = getattr(delta, "content", None)
             if text:
                 result += text
                 chunk_count += 1
                 if chunk_count % 100 == 0:
                     print(".", end='', flush=True)
+            finish_reason = choice.finish_reason or finish_reason
 
     print(" ✓")
+    _raise_if_empty_stream(result, f"local model '{model_name}'",
+                           reasoning_chars, finish_reason)
     return result
 
 
@@ -539,18 +586,27 @@ def process_with_openrouter(transcript, api_key, processor):
         }
     )
 
+    reasoning_chars = 0
+    finish_reason = None
+
     for chunk in stream:
         if chunk.choices:
-            delta = chunk.choices[0].delta
+            choice = chunk.choices[0]
+            delta = choice.delta
             # Only capture content, NOT reasoning (reasoning models output thinking which pollutes transcripts)
+            reasoning_chars += _text_len(getattr(delta, "reasoning_content", None)) \
+                + _text_len(getattr(delta, "reasoning", None))
             text = delta.content
             if text:
                 result += text
                 chunk_count += 1
                 if chunk_count % 100 == 0:
                     print(".", end='', flush=True)
+            finish_reason = choice.finish_reason or finish_reason
 
     print(" ✓")
+    _raise_if_empty_stream(result, f"OpenRouter model '{model_id}'",
+                           reasoning_chars, finish_reason)
     return result
 
 
@@ -602,18 +658,27 @@ def process_with_direct_api(transcript, api_key, processor):
 
     stream = client.chat.completions.create(**request_kwargs)
 
+    reasoning_chars = 0
+    finish_reason = None
+
     for chunk in stream:
         if chunk.choices:
-            delta = chunk.choices[0].delta
+            choice = chunk.choices[0]
+            delta = choice.delta
             # Only capture content, NOT reasoning_content (that's chain-of-thought which pollutes transcripts)
+            reasoning_chars += _text_len(getattr(delta, "reasoning_content", None)) \
+                + _text_len(getattr(delta, "reasoning", None))
             text = delta.content
             if text:
                 result += text
                 chunk_count += 1
                 if chunk_count % 100 == 0:
                     print(".", end='', flush=True)
+            finish_reason = choice.finish_reason or finish_reason
 
     print(" ✓")
+    _raise_if_empty_stream(result, f"{config['model_id']} (direct API)",
+                           reasoning_chars, finish_reason)
     return result
 
 def process_with_anthropic_direct(transcript, api_key, processor):
@@ -651,6 +716,7 @@ def process_with_anthropic_direct(transcript, api_key, processor):
                     print(".", end='', flush=True)
 
     print(" ✓")
+    _raise_if_empty_stream(result, f"Anthropic model '{config['model_id']}'")
     return result
 
 
@@ -684,7 +750,13 @@ def process_with_google_direct(transcript, api_key, processor):
         },
     )
 
+    thoughts_tokens = 0
+
     for chunk in stream:
+        usage = getattr(chunk, "usage_metadata", None)
+        if usage is not None:
+            thoughts_tokens = (getattr(usage, "thoughts_token_count", None)
+                               or thoughts_tokens)
         candidates = getattr(chunk, "candidates", None)
         if not candidates:
             continue
@@ -700,6 +772,8 @@ def process_with_google_direct(transcript, api_key, processor):
                     print(".", end='', flush=True)
 
     print(" ✓")
+    _raise_if_empty_stream(result, f"Gemini model '{config['model_id']}'",
+                           thoughts_tokens=thoughts_tokens)
     return result
 
 
@@ -759,6 +833,77 @@ def estimate_tokens(text):
     """Estimate tokens (words × 1.3)."""
     return int(len(text.split()) * 1.3)
 
+HALLUCINATION_MIN_WORDS = 300
+
+
+def detect_hallucination(text):
+    """Flag whisper-style hallucination patterns; returns a list of issues.
+
+    Whisper failure modes (upstream issue #68) survive a text-only cleanup pass
+    as punctuation walls ("!!!!!!!!!!!!"), phrase loops (the same four words
+    emitted dozens of times) or near-zero lexical diversity.
+
+    Real speech repeats short interjections ("yeah", "right") constantly, so the
+    thresholds are set to ignore normal conversation and only catch loops.
+    """
+    import re
+    from collections import Counter
+
+    issues = []
+    tokens = re.findall(r"[a-z']+", text.lower())
+    if len(tokens) < HALLUCINATION_MIN_WORDS:
+        return issues
+
+    # 1. Punctuation walls (aggregated: a loop produces hundreds of them)
+    walls = [match.group(0) for match in re.finditer(r'([!?.,])\1{9,}', text)]
+    if walls:
+        longest = max(walls, key=len)
+        issues.append(
+            f"punctuation wall: {len(walls)} run(s) of 10+ repeated marks "
+            f"(longest {len(longest)}x '{longest[0]}')")
+    bursts = len(re.findall(r'[!?]{3,}', text))
+    if bursts >= 5:
+        issues.append(f"{bursts} exclamation/question bursts of 3+ characters")
+
+    # 2. Looped 4-word phrases
+    shingles = Counter(
+        tuple(tokens[i:i + 4]) for i in range(len(tokens) - 3)
+    )
+    if shingles:
+        shingle, count = shingles.most_common(1)[0]
+        total = sum(shingles.values())
+        if count >= 15 and count / total >= 0.01:
+            issues.append(
+                f"phrase loop: \"{' '.join(shingle)}\" repeated {count}x "
+                f"({count / total * 100:.1f}% of all 4-word sequences)")
+
+    # 3. Duplicated turns (after stripping timestamps and speaker labels)
+    turn_prefix = re.compile(r'^\s*\*\*\[?\d[\d:]*\]?\s*SPEAKER_\d+:\*\*\s*')
+    bodies = [' '.join(turn_prefix.sub('', line).lower().split())
+              for line in text.splitlines()]
+    bodies = [body for body in bodies if len(body.split()) >= 3]
+    if len(bodies) >= 20:
+        counts = Counter(bodies)
+        duplicated = sum(n for n in counts.values() if n > 1)
+        share = duplicated / len(bodies)
+        if share > 0.5:
+            top, count = counts.most_common(1)[0]
+            issues.append(
+                f"repetitive output: {share * 100:.0f}% of turns are duplicates "
+                f"(most common repeated {count}x: \"{top[:60]}\")")
+
+    # 4. Lexical diversity. Real speech bottoms out around 0.10 for very long
+    # episodes (18k+ tokens of filler-heavy discussion), so 0.08 catches loops
+    # without flagging genuine long transcripts.
+    if len(tokens) >= 500:
+        diversity = len(set(tokens)) / len(tokens)
+        if diversity < 0.08:
+            issues.append(
+                f"low lexical diversity: only {diversity * 100:.1f}% of words are unique")
+
+    return issues
+
+
 def validate_output_quality(input_text, output_text, provider):
     """Validate output quality before saving."""
     import re
@@ -799,10 +944,19 @@ def validate_output_quality(input_text, output_text, provider):
     
     if input_speakers > 0 and output_speakers == 0:
         issues.append("All speaker labels removed")
-    
-    return len(issues) == 0, issues
 
-def process_single_combination(transcript_path, provider, api_keys, mode='hosted'):
+    # Check 5: hallucination signatures (fatal when unambiguous)
+    hallucination = detect_hallucination(output_text)
+    issues.extend(hallucination)
+    severe = bool(hallucination) and (
+        any(issue.startswith("punctuation wall") for issue in hallucination)
+        or len(hallucination) >= 2
+    )
+
+    return len(issues) == 0, issues, severe
+
+def process_single_combination(transcript_path, provider, api_keys, mode='hosted',
+                            save_hallucinated=False):
     """Process single transcript with single provider.
 
     Args:
@@ -857,8 +1011,17 @@ def process_single_combination(transcript_path, provider, api_keys, mode='hosted
         return None, elapsed
     
     # Validate output quality
-    valid, issues = validate_output_quality(transcript, corrected, provider)
-    
+    valid, issues, severe = validate_output_quality(transcript, corrected, provider)
+
+    if severe and not save_hallucinated:
+        print(f"      ✗ Rejected: hallucination signature in the cleaned output")
+        for issue in issues:
+            print(f"        • {issue}")
+        print("      → Not saved (existing output untouched). Re-run, or pass "
+              "--save-hallucinated to keep it.")
+        elapsed = time.time() - start_time
+        return None, elapsed
+
     if not valid:
         print(f"      ⚠ Quality validation failed:")
         for issue in issues:
@@ -900,6 +1063,8 @@ def main():
                        help="Run models via hosted APIs (OpenRouter/direct, default) or a local llama.cpp server (local)")
     parser.add_argument("--parallel", type=int, default=0, metavar='N',
                        help="Number of parallel workers (default: 0 = all jobs in parallel). Use 1 for sequential.")
+    parser.add_argument("--save-hallucinated", action='store_true',
+                       help="Keep output even when the hallucination guard fires (default: reject and report)")
 
     args = parser.parse_args()
 
@@ -1077,7 +1242,8 @@ def main():
         tp, proc = job_info
         job_start = time.time()
         result, elapsed = process_single_combination(
-            str(tp), proc, api_keys, mode=args.mode
+            str(tp), proc, api_keys, mode=args.mode,
+            save_hallucinated=args.save_hallucinated,
         )
         return tp.name, proc, result, elapsed
 
@@ -1113,7 +1279,8 @@ def main():
             print(f"[{combo_num}/{total}] {tp.name} + {proc}")
 
             result, elapsed = process_single_combination(
-                str(tp), proc, api_keys, mode=args.mode
+                str(tp), proc, api_keys, mode=args.mode,
+                save_hallucinated=args.save_hallucinated,
             )
 
             if result:

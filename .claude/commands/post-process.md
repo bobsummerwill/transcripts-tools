@@ -13,6 +13,7 @@ Run AI post-processing on transcripts to fix technical terms, names, and formatt
 - `<transcript_file>` - Path to transcript file (.md or .txt from intermediates/)
 - `--processors` - Comma-separated list of AI processors (default: opus)
 - `--mode` - `hosted` (direct provider APIs + OpenRouter) or `local` (llama.cpp server) (default: hosted)
+- `--save-hallucinated` - Keep output even when the hallucination guard fires (default: reject punctuation walls / phrase loops and report)
 
 ## Available Processors
 
