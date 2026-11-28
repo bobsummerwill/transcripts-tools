@@ -144,16 +144,36 @@ Local transcription auto-detects your accelerator: **NVIDIA CUDA**, **AMD ROCm**
 required. On MPS/XPU the Whisper pass runs on CPU (CTranslate2 limitation) while
 pyannote diarization still uses the GPU.
 
-| Mode | RAM | GPU | Disk |
-|------|-----|-----|------|
-| **CPU-only** | 8GB | None | 50GB |
-| **NVIDIA CUDA** | 16GB | 6GB+ VRAM | 50GB |
-| **AMD ROCm** | 16GB | 6GB+ VRAM | 50GB |
-| **Apple MPS** | 16GB | Apple Silicon | 50GB |
-| **Intel XPU** | 16GB | Arc/Iris | 50GB |
+**Local mode is gated, not best-effort.** The local transcribers (`whisperx`,
+`whisper-cpp`) check the box before loading anything and refuse below the
+baseline instead of quietly degrading to a tiny model:
 
-LLM post-processing runs on hosted APIs or a remote llama.cpp server
-(`LOCAL_BASE_URL`), so the local GPU is only needed for WhisperX transcription.
+| Mode | RAM (enforced) | GPU | Disk |
+|------|----------------|-----|------|
+| **CPU-only** | **32GB** | None | 50GB |
+| **NVIDIA CUDA** | **32GB** | 8GB+ VRAM (4GB floor) | 50GB |
+| **AMD ROCm** | **32GB** | 8GB+ VRAM (4GB floor) | 50GB |
+| **Apple MPS** | **32GB** | Apple Silicon (unified memory) | 50GB |
+| **Intel XPU** | **32GB** | Arc/Iris (8GB+ shared) | 50GB |
+
+32GB is the *installed physical* figure (a 32GB machine reports ~30 GiB after
+kernel reservations, so the gate rounds up to the module capacity). 8GB VRAM is
+the headroom baseline for large-v3 + pyannote, which run sequentially and each
+peak around 3GB; below 8GB you get a warning, below 4GB a stronger one
+suggesting `--force-cpu`.
+
+```bash
+# Below baseline? Proceed anyway (warning, not a refusal)
+python3 scripts/process_single_transcribe_and_diarize.py audio.mp3 \
+    --transcribers whisper-cpp --allow-low-mem
+
+# Or lower the threshold explicitly (GB)
+TRANSCRIPTS_MIN_LOCAL_RAM_GB=16 ...
+```
+
+Cloud transcription (`assemblyai`, `whisperx-cloud`) has no local hardware
+requirement, and LLM post-processing runs on hosted APIs or a remote llama.cpp
+server (`LOCAL_BASE_URL`) — so the local GPU/RAM is only needed for on-box ASR.
 
 ### Tested GPUs
 - NVIDIA RTX 5070 (12GB) - PyTorch 2.9.1+cu130

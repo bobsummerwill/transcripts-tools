@@ -13,7 +13,8 @@ from pathlib import Path
 # Import shared utilities
 from common import (Colors, success, failure, skip, validate_api_key,
                     cleanup_gpu_memory,
-                    ensure_nvidia_lib_path)
+                    ensure_nvidia_lib_path,
+                    check_local_resources)
 
 
 # ============================================================================
@@ -242,6 +243,11 @@ def main():
     parser.add_argument("--output-dir", default="intermediates", help="Output directory")
     parser.add_argument("--force", action="store_true", help="Reprocess even if output exists")
     parser.add_argument("--force-cpu", action="store_true", help="Force CPU for WhisperX (disables GPU)")
+    parser.add_argument(
+        "--allow-low-mem",
+        action="store_true",
+        help="Proceed on boxes below the 32 GB local-mode RAM baseline (default: hard-fail)",
+    )
     
     args = parser.parse_args()
     
@@ -312,12 +318,14 @@ def main():
                     str(audio_path),
                     args.output_dir,
                     args.force_cpu,
+                    args.allow_low_mem,
                 )
             elif transcriber == 'whisper-cpp':
                 output_path = transcribe_whisper_cpp(
                     str(audio_path),
                     args.output_dir,
                     args.force_cpu,
+                    args.allow_low_mem,
                 )
             elif transcriber == 'whisperx-cloud':
                 output_path = transcribe_whisperx_cloud(str(audio_path), args.output_dir)
@@ -490,7 +498,7 @@ def _assign_speakers_by_overlap(segments, diarize_list):
     return segments
 
 
-def transcribe_whisperx(audio_path, output_dir, force_cpu=False):
+def transcribe_whisperx(audio_path, output_dir, force_cpu=False, allow_low_mem=False):
     """WhisperX local transcription with speaker diarization."""
     import time
     import subprocess
@@ -498,6 +506,9 @@ def transcribe_whisperx(audio_path, output_dir, force_cpu=False):
     import warnings
     import pandas as pd
     import gc
+
+    # Hard gate: refuse on boxes below the local-mode hardware baseline
+    check_local_resources(force_cpu=force_cpu, allow_low_mem=allow_low_mem)
 
     # CUDA library path setup for pip-installed NVIDIA packages
     ensure_nvidia_lib_path()
@@ -815,7 +826,7 @@ def _run_whisper_cli_asr(audio_path):
                         pass
 
 
-def transcribe_whisper_cpp(audio_path, output_dir, force_cpu=False):
+def transcribe_whisper_cpp(audio_path, output_dir, force_cpu=False, allow_low_mem=False):
     """whisper.cpp local transcription with pyannote speaker diarization.
 
     Works on every vendor: the ggml binary picks its compiled backend
@@ -824,6 +835,9 @@ def transcribe_whisper_cpp(audio_path, output_dir, force_cpu=False):
     whisperx path.
     """
     import time
+
+    # Hard gate: refuse on boxes below the local-mode hardware baseline
+    check_local_resources(force_cpu=force_cpu, allow_low_mem=allow_low_mem)
 
     hf_token = os.environ.get('HF_TOKEN')
     if not hf_token:

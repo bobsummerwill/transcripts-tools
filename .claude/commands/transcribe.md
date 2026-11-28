@@ -14,6 +14,7 @@ Transcribe audio files using local WhisperX (GPU) or cloud services (AssemblyAI,
 - `--transcribers` - Comma-separated list: whisperx, whisper-cpp, assemblyai, whisperx-cloud (default: whisperx)
 - `--force` - Reprocess even if output exists
 - `--force-cpu` - Force CPU mode for WhisperX (slower)
+- `--allow-low-mem` - Proceed below the 32GB RAM local baseline (default: hard-fail)
 
 ## Instructions
 
@@ -63,4 +64,5 @@ intermediates/episode001/
 
 - **OOM errors**: Script auto-retries with smaller batch sizes (32 -> 4 -> 1)
 - **CPU mode**: Use `--force-cpu` if GPU unavailable
+- **Local mode is gated**: 32GB physical RAM minimum, 8GB VRAM baseline. The run refuses below that instead of degrading — override with `--allow-low-mem`.
 - **Diarization needs HF_TOKEN**: Ensure `setup_env.sh` is sourced

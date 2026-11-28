@@ -86,6 +86,170 @@ def cleanup_gpu_memory(force_cpu=False):
     gc.collect()
 
 
+# ============================================================================
+# Local-Mode Resource Gate
+# ============================================================================
+
+# Baseline hardware assumed for on-box ASR + diarization:
+#   - 32 GB installed RAM (CPU runs load large-v3 + pyannote in one process)
+#   - 8 GB VRAM headroom for the GPU path (large-v3 weights are ~3 GB in
+#     fp16/q8; pyannote 3.1 peaks ~3 GB; they run sequentially, so 4 GB is the
+#     absolute floor and 8 GB leaves real headroom)
+MIN_LOCAL_RAM_GB = 32
+MIN_LOCAL_VRAM_GB = 8
+MIN_USABLE_VRAM_GB = 4
+
+
+class LocalResourcesError(RuntimeError):
+    """Raised when the box is below the local-mode hardware baseline."""
+
+
+def _standard_capacity(gib):
+    """Round a raw total up to the nearest common module capacity.
+
+    MemTotal excludes firmware/kernel reservations, so a 32 GB machine reports
+    ~30 GiB. Rounding recovers the number printed on the box, which is what the
+    gate means by "32 GB physical".
+    """
+    standards = (8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256, 384, 512,
+                 768, 1024, 1536, 2048)
+    for cap in standards:
+        if gib <= cap:
+            return cap
+    return int(gib)
+
+
+def installed_ram_gb():
+    """Installed physical RAM in GB, rounded to a standard capacity (0 = unknown)."""
+    total_bytes = 0
+    try:
+        total_bytes = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+    except (AttributeError, ValueError, OSError):
+        try:
+            with open("/proc/meminfo", encoding="utf-8") as f:
+                for line in f:
+                    if line.startswith("MemTotal:"):
+                        total_bytes = int(line.split()[1]) * 1024
+                        break
+        except (OSError, ValueError):
+            return 0
+    if total_bytes <= 0:
+        return 0
+    return _standard_capacity(total_bytes / (1024 ** 3))
+
+
+def available_ram_gb():
+    """Currently available RAM in GB (MemAvailable), or 0 if unknown."""
+    try:
+        with open("/proc/meminfo", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("MemAvailable:"):
+                    return round(int(line.split()[1]) / (1024 ** 2), 1)
+    except (OSError, ValueError):
+        pass
+    return 0.0
+
+
+def accelerator_memory():
+    """Return (device, vram_gb) for the best PyTorch accelerator, or (None, 0).
+
+    Best-effort: torch is not required (cloud-only installs), and not every
+    backend exposes total device memory.
+    """
+    try:
+        import torch
+    except Exception:
+        return None, 0.0
+
+    def _gb(num_bytes):
+        return round(num_bytes / (1024 ** 3), 1)
+
+    try:
+        if torch.cuda.is_available():
+            return "cuda", _gb(torch.cuda.get_device_properties(0).total_memory)
+    except Exception:
+        pass
+    try:
+        xpu = getattr(torch, "xpu", None)
+        if xpu is not None and xpu.is_available():
+            return "xpu", _gb(xpu.get_device_properties(0).total_memory)
+    except Exception:
+        pass
+    try:
+        mps = getattr(torch.backends, "mps", None)
+        if mps is not None and mps.is_available():
+            rec = getattr(torch.mps, "recommended_max_memory", None)
+            return "mps", (_gb(rec()) if rec else 0.0)
+    except Exception:
+        pass
+    return None, 0.0
+
+
+def check_local_resources(force_cpu=False, allow_low_mem=False):
+    """Enforce the local-mode hardware baseline; raise LocalResourcesError if short.
+
+    Local transcription is CPU/RAM-bound even on a GPU box (whisper large-v3 +
+    pyannote run in the same process). Rather than quietly degrading to a tiny
+    model on a laptop, refuse with an explicit message; --allow-low-mem or
+    TRANSCRIPTS_MIN_LOCAL_RAM_GB downgrades that to a warning.
+
+    Returns True is never returned on failure; callers just invoke it.
+    """
+    min_ram = MIN_LOCAL_RAM_GB
+    override = os.environ.get("TRANSCRIPTS_MIN_LOCAL_RAM_GB", "").strip()
+    if override:
+        try:
+            min_ram = float(override)
+        except ValueError:
+            pass
+
+    ram = installed_ram_gb()
+    if ram and ram < min_ram:
+        msg = (
+            f"Local mode needs {min_ram:.0f} GB physical RAM; this box has {ram} GB.\n"
+            f"    Use --allow-low-mem to proceed anyway (expect slow runs / OOM), or\n"
+            f"    use a cloud transcriber (assemblyai) instead."
+        )
+        if not allow_low_mem:
+            raise LocalResourcesError(msg)
+        print(failure(f"  ⚠ Below RAM baseline (override):\n    {msg}"))
+    elif ram:
+        print(f"  ✓ RAM: {ram} GB installed (available {available_ram_gb()} GB)")
+
+    avail = available_ram_gb()
+    if ram and avail and avail < 8:
+        print(failure(
+            f"  ⚠ Only {avail} GB RAM available of {ram} GB installed — "
+            "close apps before a local run or expect OOM"
+        ))
+
+    if force_cpu:
+        print("  ✓ Accelerator: CPU (forced)")
+        return
+
+    device, vram = accelerator_memory()
+    if not device:
+        print("  ✓ Accelerator: CPU (no PyTorch accelerator detected)")
+        return
+
+    if not vram:
+        print(f"  ✓ Accelerator: {device} (VRAM size unavailable)")
+        return
+
+    print(f"  ✓ Accelerator: {device} with {vram} GB VRAM")
+    if vram < MIN_USABLE_VRAM_GB:
+        print(failure(
+            f"  ⚠ {vram} GB VRAM is below the {MIN_USABLE_VRAM_GB} GB usable floor — "
+            "prefer --force-cpu, or use a small model"
+        ))
+    elif vram < MIN_LOCAL_VRAM_GB:
+        print(failure(
+            f"  ⚠ {vram} GB VRAM is below the {MIN_LOCAL_VRAM_GB} GB baseline for "
+            "large-v3; large-v3 will be tight. Use a smaller model "
+            "(WHISPER_CPP_MODEL_NAME=small.en) or --force-cpu"
+        ))
+
+
 def ensure_nvidia_lib_path():
     """Auto-detect pip-installed NVIDIA library dirs and make them available.
 
