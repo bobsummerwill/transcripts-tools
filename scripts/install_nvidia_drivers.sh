@@ -3,13 +3,31 @@
 # NVIDIA Driver & CUDA Runtime Installation
 # ==============================================================================
 #
-# This script installs NVIDIA drivers and CUDA runtime libraries on
-# Debian/Ubuntu-based distributions. Works with any NVIDIA GPU
-# (RTX 3090, 4090, 5070, etc.).
+# Detection-first installer for NVIDIA GPU compute support.
 #
-# Arch: sudo pacman -S nvidia nvidia-utils (or nvidia-open; CUDA 12 libs via
-#       the cuda-12-x packages). Omarchy ships nvidia-dkms + nvidia-utils.
-# Fedora: sudo dnf install akmod-nvidia xorg-x11-drv-nvidia-cuda
+# OPEN vs PROPRIETARY kernel modules (the R560+ split):
+#   - Since the R560 series, NVIDIA's OPEN kernel modules (MIT/GPL,
+#     github.com/NVIDIA/open-gpu-kernel-modules) are the DEFAULT and
+#     recommended flavor for Turing (GTX 16/RTX 20) and newer GPUs.
+#     NVIDIA is transitioning fully to the open modules.
+#   - The PROPRIETARY (closed) modules remain REQUIRED for Maxwell, Pascal
+#     and Volta GPUs, which the open modules do not support.
+#   - The two flavors are mutually exclusive in a running kernel.
+#
+# Kernel modules are OUT-OF-BAND (DKMS) on every distro — unlike AMD's
+# in-tree amdgpu. The userspace (nvidia-utils) matches either flavor.
+#
+# CUDA runtime libs: CTranslate2/faster-whisper (used by WhisperX) links
+# against CUDA 12 (libcublas.so.12 etc.), even though the PyTorch venv may
+# install cu130 wheels that bundle their own CUDA. The CUDA 12 runtime libs
+# below are load-bearing for local transcription and are kept pinned.
+#
+# Per-distro commands:
+#   Arch/Omarchy (Turing+):  sudo pacman -S nvidia-open nvidia-utils
+#   Arch/Omarchy (Maxwell-  sudo pacman -S nvidia nvidia-utils
+#                    Pascal/Volta — proprietary flavor required)
+#   Fedora:                  sudo dnf install akmod-nvidia xorg-x11-drv-nvidia-cuda
+#   Ubuntu/Debian:           sudo ubuntu-drivers install   (picks open by default on Turing+)
 #
 # Usage:
 #   sudo ./scripts/install_nvidia_drivers.sh
@@ -31,50 +49,68 @@ echo -e "${BLUE}NVIDIA Driver Installation${NC}"
 echo -e "${BLUE}=================================${NC}"
 echo ""
 
-# Check if running as root
+# Must be root
 if [ "$EUID" -ne 0 ]; then
     echo -e "${RED}ERROR: This script must be run as root (use sudo)${NC}"
     exit 1
 fi
 
-if [ "$#" -ne 0 ]; then
-    echo -e "${RED}ERROR: This script does not accept arguments${NC}"
-    echo "Usage:"
-    echo "  sudo ./scripts/install_nvidia_drivers.sh"
-    exit 1
+# ==============================================================================
+# GATE 1: Hardware detection — exit cleanly (success) with no NVIDIA GPU.
+# Safe to run on any machine; only acts when NVIDIA hardware is present.
+# ==============================================================================
+if ! lspci | grep -iE "vga|3d|display" | grep -qi nvidia; then
+    echo -e "${GREEN}No NVIDIA GPU detected on the PCI bus — nothing to do.${NC}"
+    echo "This script is safe to run on any machine; it only acts on NVIDIA hardware."
+    exit 0
 fi
+echo -e "${GREEN}✓ NVIDIA GPU detected${NC}"
+echo ""
 
 CURRENT_KERNEL=$(uname -r)
 TOTAL_STEPS=5
 step=1
 
-# Fail early on systems without NVIDIA hardware.
-if ! lspci | grep -iE "vga|3d|display" | grep -qi nvidia; then
-    echo -e "${RED}ERROR: No NVIDIA GPU detected on the PCI bus${NC}"
-    exit 1
+# ==============================================================================
+# Step 1: Distro dispatch — install the kernel module flavor that matches the
+# GPU architecture (open for Turing+, proprietary for Maxwell/Pascal/Volta).
+# ==============================================================================
+echo -e "${YELLOW}[${step}/${TOTAL_STEPS}] Installing NVIDIA kernel modules + userspace...${NC}"
+
+GPU_NAME=$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -n1 || true)
+# Rough arch sniff from the GPU name when the driver isn't up yet:
+# GTX 9xx/10xx = Maxwell/Pascal -> proprietary; GTX 16xx/RTX = Turing+ -> open.
+NEEDS_PROPRIETARY=false
+if echo "$GPU_NAME" | grep -qE "GTX (9|10)[0-9]{2}"; then
+    NEEDS_PROPRIETARY=true
 fi
 
-# Step 1: Refresh package indexes
-echo -e "${YELLOW}[${step}/${TOTAL_STEPS}] Updating package indexes...${NC}"
-apt update
-echo -e "${GREEN}✓ Package indexes updated${NC}"
-echo ""
-step=$((step + 1))
-
-# Step 2: Install NVIDIA driver
-echo -e "${YELLOW}[${step}/${TOTAL_STEPS}] Installing NVIDIA driver from Ubuntu packages...${NC}"
-echo "This will automatically detect your GPU and install the latest compatible Ubuntu driver."
-if command -v ubuntu-drivers &>/dev/null; then
-        ubuntu-drivers install
+if command -v pacman &>/dev/null; then
+    if [ "$NEEDS_PROPRIETARY" = true ]; then
+        echo "Arch: installing PROPRIETARY kernel modules (pre-Turing GPU detected)."
+        pacman -S --noconfirm --needed nvidia nvidia-utils
     else
-        echo "ubuntu-drivers not available on this distro; install the NVIDIA driver with your package manager (e.g. pacman -S nvidia / dnf install akmod-nvidia)."
-        exit 1
+        echo "Arch: installing OPEN kernel modules (default for Turing+ per NVIDIA R560+)."
+        echo "      Pre-Turing (Maxwell/Pascal/Volta) GPUs must use 'nvidia' (proprietary) instead."
+        pacman -S --noconfirm --needed nvidia-open nvidia-utils
     fi
-echo -e "${GREEN}✓ NVIDIA driver packages installed${NC}"
+elif command -v dnf &>/dev/null; then
+    echo "Fedora: installing akmod-nvidia (builds the open flavor on Turing+ by default)."
+    dnf install -y akmod-nvidia xorg-x11-drv-nvidia-cuda
+elif command -v ubuntu-drivers &>/dev/null; then
+    echo "Ubuntu: ubuntu-drivers install (selects the open kernel module on Turing+)."
+    ubuntu-drivers install
+else
+    echo -e "${RED}ERROR: ubuntu-drivers not available on this distro; install the NVIDIA driver with your package manager (e.g. pacman -S nvidia-open nvidia-utils / dnf install akmod-nvidia).${NC}"
+    exit 1
+fi
+echo -e "${GREEN}✓ Kernel modules + userspace installed${NC}"
 echo ""
 step=$((step + 1))
 
-# Step 3: Verify current kernel has a matching NVIDIA module
+# ==============================================================================
+# Step 2: Verify current kernel has a matching NVIDIA module
+# ==============================================================================
 echo -e "${YELLOW}[${step}/${TOTAL_STEPS}] Verifying NVIDIA module for current kernel...${NC}"
 echo "Current kernel: $CURRENT_KERNEL"
 
@@ -86,7 +122,7 @@ else
     echo "The driver packages were installed, but they do not match the currently"
     echo "running kernel. This usually means either:"
     echo "  - a newer kernel was installed and you need to reboot into it, or"
-    echo "  - the NVIDIA module for $CURRENT_KERNEL was not installed/built."
+    echo "  - the NVIDIA module for $CURRENT_KERNEL was not installed/built (DKMS failure)."
     echo ""
     echo "Check these commands after rebooting or fixing the kernel packages:"
     echo "  uname -r"
@@ -97,71 +133,73 @@ fi
 echo ""
 step=$((step + 1))
 
-# Step 4: Install CUDA runtime libraries.
-# PyTorch bundles its own CUDA, but CTranslate2/faster-whisper (used by WhisperX)
-# dynamically link against system CUDA libraries at runtime.
+# ==============================================================================
+# Step 3: CUDA runtime libraries.
+# ==============================================================================
 echo -e "${YELLOW}[${step}/${TOTAL_STEPS}] Installing CUDA runtime libraries...${NC}"
-echo "Ubuntu remains the source of truth for NVIDIA drivers; the CUDA repo is pinned"
-echo "so it cannot override driver packages."
 
-apt install -y wget
+if command -v pacman &>/dev/null; then
+    # CUDA 12 runtime libs for CTranslate2/faster-whisper (links libcublas.so.12).
+    # PyTorch cu130 wheels bundle their own CUDA; these system libs serve
+    # out-of-venv tools like CTranslate2.
+    echo "Arch: installing CUDA 12 runtime libraries (CTranslate2 links CUDA 12)."
+    pacman -S --noconfirm --needed cuda-12-1 cuda-12-3 cuda-12-5 2>/dev/null \
+      || echo -e "${YELLOW}⚠ CUDA 12 packages not found in repos; the venv's bundled pip CUDA (nvidia-cublas-cu12 etc.) may suffice for WhisperX.${NC}"
+elif command -v dnf &>/dev/null; then
+    echo "Fedora: installing CUDA runtime via dnf."
+    dnf install -y xorg-x11-drv-nvidia-cuda
+elif command -v apt &>/dev/null; then
+    echo "Ubuntu: CUDA 12 runtime libraries pinned so the repo cannot override driver packages."
+    apt install -y wget
 
-if ! dpkg -l cuda-keyring 2>/dev/null | grep -q "^ii"; then
-    echo "Adding NVIDIA CUDA repository keyring..."
-    wget -q https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64/cuda-keyring_1.1-1_all.deb -O /tmp/cuda-keyring.deb
-    dpkg -i /tmp/cuda-keyring.deb
-    rm -f /tmp/cuda-keyring.deb
-fi
+    if ! dpkg -l cuda-keyring 2>/dev/null | grep -q "^ii"; then
+        echo "Adding NVIDIA CUDA repository keyring..."
+        wget -q https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64/cuda-keyring_1.1-1_all.deb -O /tmp/cuda-keyring.deb
+        dpkg -i /tmp/cuda-keyring.deb
+        rm -f /tmp/cuda-keyring.deb
+    fi
 
-cat > /etc/apt/preferences.d/cuda-runtime-no-driver-overrides <<'EOF'
+    cat > /etc/apt/preferences.d/cuda-runtime-no-driver-overrides <<'EOF'
 Package: nvidia-* libnvidia-* linux-modules-nvidia-* xserver-xorg-video-nvidia-* cuda-drivers* nvidia-firmware-* nvidia-kernel-*
 Pin: origin developer.download.nvidia.com
 Pin-Priority: -1
 EOF
 
-apt update
+    apt update
 
-# Minimal CUDA runtime libraries needed by WhisperX/CTranslate2.
-apt install -y libcublas-12-8 libcurand-12-8 libcusparse-12-8 libcusolver-12-8
-echo -e "${GREEN}✓ CUDA runtime libraries installed without overriding driver packages${NC}"
+    # Minimal CUDA runtime libraries needed by CTranslate2/faster-whisper.
+    # These link libcublas.so.12 (CUDA 12); PyTorch cu130 wheels bundle their own.
+    apt install -y libcublas-12-8 libcurand-12-8 libcusparse-12-8 libcusolver-12-8
+else
+    echo -e "${YELLOW}⚠ No known package manager for CUDA runtime libs; relying on venv-bundled pip CUDA.${NC}"
+fi
+echo -e "${GREEN}✓ CUDA runtime libraries step complete${NC}"
 echo ""
 step=$((step + 1))
 
-# Step 5: Check current nvidia-smi status (may not work until reboot)
-echo -e "${YELLOW}[${step}/${TOTAL_STEPS}] Checking current driver status...${NC}"
-if command -v nvidia-smi &> /dev/null; then
-    echo "nvidia-smi command is available."
-    if nvidia-smi &> /dev/null; then
-        echo -e "${GREEN}Driver is already loaded:${NC}"
-        nvidia-smi
-    else
-        echo -e "${YELLOW}Driver installed for the current kernel, but not loaded yet (reboot required)${NC}"
-    fi
+# ==============================================================================
+# Step 4: nvidia-smi status (may not work until reboot)
+# ==============================================================================
+echo -e "${YELLOW}[${step}/${TOTAL_STEPS}] Checking nvidia-smi status (may not work until reboot)...${NC}"
+if command -v nvidia-smi &>/dev/null; then
+    nvidia-smi | head -n 15 || echo -e "${YELLOW}⚠ nvidia-smi present but not yet functional (reboot likely required).${NC}"
 else
-    echo -e "${YELLOW}nvidia-smi will be available after reboot${NC}"
+    echo -e "${YELLOW}⚠ nvidia-smi not yet available; a reboot is likely required.${NC}"
 fi
 echo ""
+step=$((step + 1))
 
-# Final instructions
-echo -e "${BLUE}=================================${NC}"
-echo -e "${GREEN}✓ Installation Complete!${NC}"
-echo -e "${BLUE}=================================${NC}"
+# ==============================================================================
+# Step 5: Guidance
+# ==============================================================================
+echo -e "${YELLOW}[${step}/${TOTAL_STEPS}] Final notes${NC}"
+echo "  1. Reboot to load the new kernel modules:"
+echo "     sudo reboot"
+echo "  2. After reboot, verify:"
+echo "     nvidia-smi"
+echo "  3. Kernel module flavor check (open = 'Dual MIT/GPL'; required on Turing+):"
+echo "     cat /proc/driver/nvidia/version"
+echo "  4. Open modules support Turing+ GPUs. Pre-Turing (Maxwell/Pascal/Volta) requires"
+echo "     the proprietary flavor ('nvidia' / 'nvidia-dkms' instead of 'nvidia-open')."
 echo ""
-echo -e "${YELLOW}IMPORTANT: You MUST reboot for the driver to work.${NC}"
-echo ""
-echo "After reboot, verify the installation with:"
-echo "  uname -r"
-echo "  modinfo -k \$(uname -r) nvidia"
-echo "  nvidia-smi"
-echo ""
-echo "Expected output should show:"
-echo "  - Driver Version and CUDA Version"
-echo "  - Your GPU name(s)"
-echo ""
-echo -e "${YELLOW}To reboot now, run:${NC}"
-echo "  sudo reboot"
-echo ""
-echo "After reboot, continue with:"
-echo "  ./scripts/install_packages.sh"
-echo "  ./scripts/install_venv.sh --nvidia"
-echo ""
+echo -e "${GREEN}NVIDIA driver installation complete.${NC}"
