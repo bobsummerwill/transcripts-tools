@@ -12,9 +12,8 @@ from pathlib import Path
 
 # Import shared utilities
 from common import (Colors, success, failure, skip, validate_api_key,
-                    load_vocabulary, cleanup_gpu_memory,
-                    ensure_nvidia_lib_path, apply_canonical_name_corrections,
-                    normalize_transcript_segments)
+                    cleanup_gpu_memory,
+                    ensure_nvidia_lib_path)
 
 
 # ============================================================================
@@ -121,8 +120,6 @@ def save_transcript_files(output_dir, basename, service_name, segments, speaker_
         episode_dir = output_dir_path / basename
     episode_dir.mkdir(parents=True, exist_ok=True)
 
-    normalize_transcript_segments(segments)
-    
     # Merge consecutive segments from same speaker into paragraphs
     merged_segments = merge_consecutive_speaker_segments(segments, speaker_key)
     
@@ -134,7 +131,6 @@ def save_transcript_files(output_dir, basename, service_name, segments, speaker_
             speaker = segment['speaker']
             start_time = segment['start']
             text = clean_text(segment['text'])
-            text = apply_canonical_name_corrections(text)
             timestamp = format_timestamp(start_time)
             if text:
                 f.write(f"**[{timestamp}] {speaker}:** {text}\n\n")
@@ -213,7 +209,6 @@ def save_raw_transcript_from_text(output_dir, basename, service_name, formatted_
                 })
     
     # Merge consecutive segments from same speaker into paragraphs
-    normalize_transcript_segments(segments)
     merged_segments = merge_consecutive_speaker_segments(segments)
     
     # Save markdown version (WITH timestamps)
@@ -223,7 +218,6 @@ def save_raw_transcript_from_text(output_dir, basename, service_name, formatted_
         for segment in merged_segments:
             timestamp = format_timestamp(segment['start'])
             text = clean_text(segment['text'])
-            text = apply_canonical_name_corrections(text)
             f.write(f"**[{timestamp}] {segment['speaker']}:** {text}\n\n")
     
     return md_path
@@ -572,7 +566,6 @@ def transcribe_whisperx(audio_path, output_dir, force_cpu=False):
             seg["speaker"] = best_speaker
         
         result_with_speakers = result
-        normalize_transcript_segments(result_with_speakers["segments"])
         
         # Count speakers
         speakers = set()
@@ -628,15 +621,6 @@ def transcribe_whisperx_cloud(audio_path, output_dir):
 
     audio_path_obj = Path(audio_path)
 
-    # Load custom vocabulary for the prompt (improves accuracy for technical terms)
-    custom_terms_path = Path(__file__).parent.parent / 'custom_terms.txt'
-    prompt_vocab = ''
-    if custom_terms_path.exists():
-        with open(custom_terms_path) as f:
-            terms = [line.strip() for line in f if line.strip() and not line.startswith('#')]
-        if terms:
-            prompt_vocab = ', '.join(terms[:50])  # Limit to avoid overly long prompts
-
     print(f"  Uploading and transcribing via Replicate...")
     print(f"  Model: Whisper Large V3 Turbo + Pyannote diarization (thomasmol/whisper-diarization)")
 
@@ -648,8 +632,6 @@ def transcribe_whisperx_cloud(audio_path, output_dir):
             'language': 'en',
             'group_segments': True,
         }
-        if prompt_vocab:
-            input_params['prompt'] = prompt_vocab
 
         prediction = replicate.run(
             "thomasmol/whisper-diarization:1495a9cddc83b2203b0d8d3516e38b80fd1572ebc4bc5700ac1da56a9b3ed886",
@@ -679,7 +661,7 @@ def transcribe_whisperx_cloud(audio_path, output_dir):
                 'start': start,
                 'end': end,
                 'speaker': speaker,
-                'text': apply_canonical_name_corrections(text),
+                'text': text,
             })
 
         speakers = set(seg['speaker'] for seg in segments if seg['speaker'].startswith('SPEAKER_'))
@@ -718,10 +700,6 @@ def transcribe_assemblyai(audio_path, output_dir):
     aai.settings.api_key = api_key
     audio_file_path = Path(audio_path)
     
-    # Load custom vocabulary (people names + technical terms)
-    custom_vocab = load_vocabulary()
-    print(f"  Loaded {len(custom_vocab)} custom terms")
-    
     print(f"  Uploading and transcribing...")
     
     config = aai.TranscriptionConfig(
@@ -730,8 +708,6 @@ def transcribe_assemblyai(audio_path, output_dir):
         format_text=True,  # Auto-format for readability
         punctuate=True,
         disfluencies=False,
-        word_boost=custom_vocab,  # Boost accuracy for Ethereum people/terms
-        boost_param='high'  # Aggressively boost custom vocabulary
     )
     
     transcriber = aai.Transcriber()
@@ -761,7 +737,7 @@ def transcribe_assemblyai(audio_path, output_dir):
                 current_speaker = speaker_label
             
             # Split text into sentences
-            text = apply_canonical_name_corrections(utterance.text.strip())
+            text = utterance.text.strip()
             import re
             sentences = re.split(r'([.!?])\s+', text)
             
@@ -782,7 +758,7 @@ def transcribe_assemblyai(audio_path, output_dir):
                 output_lines.append(f'[{start_time:.1f}s] {current_sentence.strip()}')
     else:
         output_lines.append('SPEAKER_00:')
-        output_lines.append('[0.0s] ' + apply_canonical_name_corrections(transcript.text))
+        output_lines.append('[0.0s] ' + transcript.text)
     
     # Count speakers
     num_speakers = len(set(utterance.speaker for utterance in transcript.utterances)) if transcript.utterances else 1

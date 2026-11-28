@@ -14,8 +14,7 @@ import argparse
 
 # Import shared utilities
 from common import (Colors, success, failure, skip, validate_api_key,
-                    load_people_list, load_terms_list, cleanup_gpu_memory,
-                    apply_canonical_name_corrections)
+                    cleanup_gpu_memory)
 
 # ============================================================================
 # Model Configuration: Hosted + Local (ollama)
@@ -237,13 +236,13 @@ def save_processed_files(output_dir, basename, transcriber, processor, content, 
 # ============================================================================
 # Shared instruction template for all AI providers
 # ============================================================================
-SYSTEM_PROMPT = "You are an expert transcript editor specializing in Ethereum and blockchain technology."
+SYSTEM_PROMPT = "You are an expert transcript editor."
 
-INSTRUCTION_TEMPLATE = """You are an expert transcript editor specializing in Ethereum and blockchain technology.
+INSTRUCTION_TEMPLATE = """You are an expert transcript editor.
 
-════════════════════════════════════════════════════════════════════════════════
+========================================================================
 CRITICAL: OUTPUT ONLY THE TRANSCRIPT - NO THINKING/REASONING/ANALYSIS
-════════════════════════════════════════════════════════════════════════════════
+========================================================================
 If you are a reasoning model:
 - Do NOT output your chain-of-thought
 - Do NOT output any analysis, planning, or step-by-step thinking
@@ -256,7 +255,7 @@ MANDATORY FORMAT - EVERY speaker turn MUST look EXACTLY like this:
 
 Your output MUST:
 1. Start with **[ (asterisk asterisk open-bracket)
-2. Have timestamp in MM:SS format inside brackets
+2. Have timestamp in MM:SS or H:MM:SS format inside brackets, exactly as in the input
 3. Have SPEAKER_XX after the bracket
 4. Have colon and closing asterisks: :**
 5. Then the spoken text
@@ -267,10 +266,7 @@ WRONG FORMAT (do NOT use):
 - **SPEAKER_XX:** Text...  (missing timestamp)
 
 If your output starts with ANYTHING other than **[ you have FAILED.
-════════════════════════════════════════════════════════════════════════════════
-
-Context - Ethereum Ecosystem Knowledge:
-{context}
+========================================================================
 
 Raw Transcript (from speech recognition):
 {transcript}
@@ -296,92 +292,75 @@ CRITICAL CONTENT PRESERVATION RULES
    - Every discussion point must be retained
    - Every technical explanation must be preserved
    - Every example and anecdote must remain
-   
+
 2. **OUTPUT LENGTH REQUIREMENT** - Your output should be approximately the SAME length as the input
    - If input has ~15,000 words, output should have ~13,000-17,000 words (90-110%)
    - Significantly shorter output means you've removed too much content
    - This is non-negotiable - check your word count before finalizing
 
 3. **TIMESTAMPS** - Handle based on what's in the input:
-   - IF the input HAS timestamps [MM:SS]: PRESERVE them EXACTLY as they appear
+   - IF the input HAS timestamps [MM:SS] or [H:MM:SS]: PRESERVE them EXACTLY as they appear
      - Do NOT modify, recalculate, or regenerate timestamps
      - If input has [00:32], output must have [00:32]
+     - If input has [1:02:34], output must have [1:02:34]
      - Only ONE timestamp per speaker paragraph (at the beginning)
    - IF the input has NO timestamps: Do NOT add any timestamps
      - Just output: **SPEAKER_XX:** followed by text
      - Do NOT generate fake timestamps
 
-4. **MERGE CONSECUTIVE SPEECH INTO PARAGRAPHS**
-   - All speech from one speaker before another speaks = ONE paragraph
+4. **PARAGRAPHS**
+   - Merge consecutive speech from one speaker into a single speaker turn
    - The timestamp is the START time of that speaker's turn
-   - Separate sentences with spaces, NOT line breaks
+   - Within a long turn, break into multiple paragraphs at natural topic boundaries
+   - Separate paragraphs with blank lines; do not repeat the speaker label
 
 WHAT TO FIX (Corrections Only)
 
-✓ Technical term spellings and capitalization
-  Examples: "etherium" → "Ethereum", "nfts" → "NFTs", "solidity" → "Solidity"
-  
-✓ Proper names - MUST use EXACT spellings from the "Key People" list above
-  - This list contains the CANONICAL spellings of all names
-  - "Bob Somersall" → "Bob Summerwill" (check the list!)
-  - "Bob Samuel" / "Bob Samuil" → "Bob Summerwill"
-  - "Viktor Tron" → "Viktor Trón" (if accented version in list)
-  - IMPORTANT: "Kieran" → "Kieren" (Kieren James-Lubin, NOT Kieran)
-  - IMPORTANT: "James Bond" / "James Logan" → "Kieren James-Lubin" when referring to the Strato CEO
-  - When in doubt, use the EXACT spelling from the Key People list
-  
-✓ Blockchain terminology to match standard usage
-  Examples: "ethereum" → "Ethereum", "bit coin" → "Bitcoin"
-  
-✓ Punctuation and sentence structure for readability
+* Technical term, product, and project name spellings and capitalization
+  Examples: "etherium" -> "Ethereum", "nfts" -> "NFTs", "bit coin" -> "Bitcoin"
+  Only fix spellings you are confident about from the conversation's own context.
+
+* Proper names - correct obvious mis-transcriptions using the conversation's context
+  - If a name is introduced in the recording ("I'm X"), spell it consistently
+  - If uncertain, keep the raw text rather than guessing
+
+* Punctuation and sentence structure for readability
   Examples: Add periods, commas, capitalize sentences
 
 WHAT TO REMOVE (Cleanup Only - Be Selective)
 
-✓ Excessive filler words (when they impede readability)
+* Excessive filler words (when they impede readability)
   Remove: "um", "uh", "you know", "like" (when used excessively)
   Keep: Natural conversation flow - don't over-sanitize
-  
-✓ False starts and stammering
-  Example: "I was— I mean I was going to say..." → "I was going to say..."
-  
-✓ Obvious repetitions
-  Example: "the the contract" → "the contract"
+
+* False starts and stammering
+  Example: "I was- I mean I was going to say..." -> "I was going to say..."
+
+* Obvious repetitions
+  Example: "the the contract" -> "the contract"
 
 WHAT TO PRESERVE (Critical - Never Remove)
 
-✓ ALL substantive dialogue and discussion points
-✓ ALL technical explanations, code examples, and demonstrations
-✓ ALL speaker labels (SPEAKER_01, SPEAKER_02, etc. - do not add actual names)
-✓ Timestamps (one per speaker paragraph)
-✓ Natural conversation flow and authentic speaking patterns
-✓ Context and background information
-✓ Questions and answers
-✓ Reactions and commentary
-
-REQUIRED OUTPUT FORMAT
-
-Each speaker turn can be multiple paragraphs (natural breaks) with:
-- Bold speaker label with timestamp: **[MM:SS] SPEAKER_XX:**
-- First paragraph (sentences separated by spaces)
-- Subsequent paragraphs have blank lines between them but omit the speaker prefix
-- Blank line before next speaker
+* ALL substantive dialogue and discussion points
+* ALL technical explanations, code examples, and demonstrations
+* ALL speaker labels (SPEAKER_01, SPEAKER_02, etc. - do not add actual names)
+* Timestamps (one per speaker paragraph)
+* Natural conversation flow and authentic speaking patterns
+* Context and background information
+* Questions and answers
+* Reactions and commentary
 
 CORRECT FORMAT EXAMPLE:
 ```
 **[00:01] SPEAKER_00:** So, hello.
 
-**[00:02] SPEAKER_01:** Hello, Bob.
+**[00:02] SPEAKER_01:** Hello.
 
-**[00:03] SPEAKER_00:** So, yes, I'm Bob Summerwill, recording here at DevCon Prague for Early Days of Ethereum. And I have here Jakob. We've known each other about three years or so now, I think.
+**[00:03] SPEAKER_00:** So, yes, welcome back. We are recording here today and I have a lot of questions for you.
 
-We did meet in Bogota for DevCon 6 for the first time where you introduced yourself. That was a really memorable conference.
+We first met a couple of years ago at a conference, and that was a really memorable week.
 
-**[00:38] SPEAKER_01:** Oh, yeah, thank you for the intro and good question. It was in Bogota. I think I knew about you or of you for longer than since then.
-
-But yeah, I think you were chatting with someone and talking about Florian Glatz, maybe, and talking about the old days. And I just jumped in because I know Florian.
-
-**[01:08] SPEAKER_00:** I think it was like maybe August to December.
+**[00:38] SPEAKER_01:** Oh, yeah, thank you for the intro and good question.
 ```
 
 INCORRECT FORMAT TO AVOID:
@@ -394,91 +373,25 @@ This is WRONG - do not put speaker and timestamp on separate lines, and do NOT h
 
 VALIDATION CHECKLIST (Before Submitting)
 
-1. ☐ Count words in input transcript
-2. ☐ Count words in your output
-3. ☐ Verify output is 90-110% of input length
-4. ☐ Verify format: **[MM:SS] SPEAKER_XX:** followed by their speech (can be multiple paragraphs)
-5. ☐ Verify ONE timestamp per speaker turn (at the start of their first paragraph)
-6. ☐ Verify no major discussion points were removed
-7. ☐ Verify paragraphs are separated by blank lines
+1. Count words in input transcript
+2. Count words in your output
+3. Verify output is 90-110% of input length
+4. Verify format: **[MM:SS] SPEAKER_XX:** followed by their speech (can be multiple paragraphs)
+5. Verify ONE timestamp per speaker turn (at the start of their first paragraph)
+6. Verify no major discussion points were removed
+7. Verify paragraphs are separated by blank lines
 
 If your output is significantly shorter than input, you have removed too much content.
 Go back and restore the missing dialogue.
 
 Output the corrected transcript in the exact format specified above."""
 
-def build_prompt(context, transcript):
+def build_prompt(transcript):
     """Build complete prompt from template."""
-    return INSTRUCTION_TEMPLATE.format(context=context, transcript=transcript)
+    return INSTRUCTION_TEMPLATE.format(transcript=transcript)
 
-def load_glossary():
-    """Load ethereum_glossary.json if available."""
-    glossary_file = Path("ethereum_glossary.json")
-    
-    if glossary_file.exists():
-        with open(glossary_file, 'r', encoding='utf-8') as f:
-            return json.load(f)
-    
-    return {
-        "people": [],
-        "technical_terms": [],
-        "projects": [],
-        "abbreviations": {}
-    }
 
-def build_context_summary():
-    """Build context summary from available resources."""
-    import subprocess
-    
-    context_parts = []
-    
-    # Add glossary info if available
-    glossary = load_glossary()
-    if glossary["people"]:
-        context_parts.append(f"Key People ({len(glossary['people'])}): {', '.join(glossary['people'][:30])}")
-    if glossary["technical_terms"]:
-        context_parts.append(f"Technical Terms ({len(glossary['technical_terms'])}): {', '.join(glossary['technical_terms'][:50])}")
-    if glossary["projects"]:
-        context_parts.append(f"Projects ({len(glossary['projects'])}): {', '.join(glossary['projects'][:20])}")
-    
-    # Try to load from separate files if glossary doesn't exist
-    if not glossary["people"]:
-        # Generate people list if it doesn't exist
-        people_file = Path("intermediates/ethereum_people.txt")
-        if not people_file.exists():
-            extract_script = Path("scripts/extract_people.py")
-            if extract_script.exists():
-                try:
-                    print("  Generating ethereum_people.txt...")
-                    subprocess.run(["python3", str(extract_script)], 
-                                 check=True, capture_output=True, text=True, cwd=Path.cwd())
-                except subprocess.CalledProcessError:
-                    pass  # Silent failure - file may not be critical
-        
-        people = load_people_list()
-        if people:
-            context_parts.append(f"Known People ({len(people)}): {', '.join(people[:30])}")
-    
-    if not glossary["technical_terms"]:
-        # Generate technical terms if it doesn't exist
-        terms_file = Path("intermediates/ethereum_technical_terms.txt")
-        if not terms_file.exists():
-            extract_script = Path("scripts/extract_terms.py")
-            if extract_script.exists():
-                try:
-                    print("  Generating ethereum_technical_terms.txt...")
-                    subprocess.run(["python3", str(extract_script)], 
-                                 check=True, capture_output=True, text=True, cwd=Path.cwd())
-                except subprocess.CalledProcessError:
-                    pass  # Silent failure - file may not be critical
-        
-        terms = load_terms_list()
-        if terms:
-            context_parts.append(f"Technical Terms ({len(terms)}): {', '.join(terms[:50])}")
-    
-    return "\n\n".join(context_parts) if context_parts else "No additional context available."
-
-def process_with_local_model(transcript, context, processor):
+def process_with_local_model(transcript, processor):
     """Process transcript using local ollama model.
 
     Supported local models (48GB dual 3090s):
@@ -486,7 +399,6 @@ def process_with_local_model(transcript, context, processor):
 
     Args:
         transcript: The raw transcript text to process
-        context: Context summary (glossary, people, terms)
         processor: Processor name from LOCAL_MODELS
 
     Returns:
@@ -501,7 +413,7 @@ def process_with_local_model(transcript, context, processor):
     if not model_name:
         raise ValueError(f"Processor '{processor}' not available locally. Only 'glm' supports local mode.")
 
-    prompt = build_prompt(context, transcript)
+    prompt = build_prompt(transcript)
 
     print(f"      Processing locally with {model_name}: ", end='', flush=True)
 
@@ -522,7 +434,7 @@ def process_with_local_model(transcript, context, processor):
     return result
 
 
-def process_with_openrouter(transcript, api_key, context, processor):
+def process_with_openrouter(transcript, api_key, processor):
     """Process transcript using any model via OpenRouter with streaming.
 
     OpenRouter provides unified access to all major AI models with a single API key.
@@ -531,7 +443,6 @@ def process_with_openrouter(transcript, api_key, context, processor):
     Args:
         transcript: The raw transcript text to process
         api_key: OpenRouter API key
-        context: Context summary (glossary, people, terms)
         processor: Processor name (gemini, grok, qwen)
 
     Returns:
@@ -557,7 +468,7 @@ def process_with_openrouter(transcript, api_key, context, processor):
         api_key=api_key,
         base_url="https://openrouter.ai/api/v1"
     )
-    prompt = build_prompt(context, transcript)
+    prompt = build_prompt(transcript)
 
     print(f"      Processing: ", end='', flush=True)
 
@@ -595,7 +506,7 @@ def process_with_openrouter(transcript, api_key, context, processor):
     return result
 
 
-def process_with_direct_api(transcript, api_key, context, processor):
+def process_with_direct_api(transcript, api_key, processor):
     """Process transcript using direct provider API (bypasses OpenRouter).
 
     Some providers work better with direct API access,
@@ -605,7 +516,6 @@ def process_with_direct_api(transcript, api_key, context, processor):
     Args:
         transcript: The raw transcript text to process
         api_key: Direct API key for the provider
-        context: Context summary (glossary, people, terms)
         processor: Processor name
 
     Returns:
@@ -624,7 +534,7 @@ def process_with_direct_api(transcript, api_key, context, processor):
         api_key=api_key,
         base_url=config['base_url']
     )
-    prompt = build_prompt(context, transcript)
+    prompt = build_prompt(transcript)
 
     print(f"      Processing (direct API): ", end='', flush=True)
 
@@ -658,7 +568,7 @@ def process_with_direct_api(transcript, api_key, context, processor):
     print(" ✓")
     return result
 
-def process_with_anthropic_direct(transcript, api_key, context, processor):
+def process_with_anthropic_direct(transcript, api_key, processor):
     """Process transcript using Anthropic's native Messages API."""
     try:
         from anthropic import Anthropic
@@ -670,7 +580,7 @@ def process_with_anthropic_direct(transcript, api_key, context, processor):
         raise ValueError(f"No Anthropic direct API config for processor: {processor}")
 
     client = Anthropic(api_key=api_key)
-    prompt = build_prompt(context, transcript)
+    prompt = build_prompt(transcript)
 
     print(f"      Processing (direct Anthropic API): ", end='', flush=True)
 
@@ -795,14 +705,13 @@ def validate_output_quality(input_text, output_text, provider):
     
     return len(issues) == 0, issues
 
-def process_single_combination(transcript_path, provider, api_keys, context, mode='hosted'):
+def process_single_combination(transcript_path, provider, api_keys, mode='hosted'):
     """Process single transcript with single provider.
 
     Args:
         transcript_path: Path to transcript file
         provider: Processor name (opus, gemini, glm, etc.)
         api_keys: Dict with optional 'openrouter' and 'direct' keys for hosted mode
-        context: Context summary for the prompt
         mode: 'hosted' (direct APIs/OpenRouter) or 'local' (ollama)
     """
     start_time = time.time()
@@ -821,19 +730,18 @@ def process_single_combination(transcript_path, provider, api_keys, context, mod
 
     try:
         if mode == 'local':
-            corrected = process_with_local_model(transcript, context, provider)
+            corrected = process_with_local_model(transcript, provider)
         elif provider in api_keys.get('anthropic', {}):
-            corrected = process_with_anthropic_direct(transcript, api_keys['anthropic'][provider], context, provider)
+            corrected = process_with_anthropic_direct(transcript, api_keys['anthropic'][provider], provider)
         elif provider in api_keys.get('direct', {}):
             # Use direct API if available (better for newly released models)
-            corrected = process_with_direct_api(transcript, api_keys['direct'][provider], context, provider)
+            corrected = process_with_direct_api(transcript, api_keys['direct'][provider], provider)
         else:
-            corrected = process_with_openrouter(transcript, api_keys['openrouter'], context, provider)
+            corrected = process_with_openrouter(transcript, api_keys['openrouter'], provider)
 
         # Strip any thinking/preamble from the output (reasoning models often include this)
         if corrected:
             corrected = strip_ai_preamble(corrected)
-            corrected = apply_canonical_name_corrections(corrected)
     except Exception as e:
         elapsed = time.time() - start_time
         print(f"      {failure(f'Processing failed ({elapsed:.1f}s): {e}')}")
@@ -1036,12 +944,7 @@ def main():
                 model_id = OPENROUTER_MODELS.get(proc, 'unknown')
                 print(f"  {proc}: {model_id} (OpenRouter)")
     
-    # Build context once
-    print("\nBuilding context from glossary...")
-    context = build_context_summary()
-    print(f"✓ Context built: {len(context)} characters")
-    print()
-    
+        
     # Process all combinations
     total = len(args.transcripts) * len(processors)
     success_count = 0
@@ -1073,7 +976,7 @@ def main():
         tp, proc = job_info
         job_start = time.time()
         result, elapsed = process_single_combination(
-            str(tp), proc, api_keys, context, mode=args.mode
+            str(tp), proc, api_keys, mode=args.mode
         )
         return tp.name, proc, result, elapsed
 
@@ -1104,7 +1007,7 @@ def main():
             print(f"[{combo_num}/{total}] {tp.name} + {proc}")
 
             result, elapsed = process_single_combination(
-                str(tp), proc, api_keys, context, mode=args.mode
+                str(tp), proc, api_keys, mode=args.mode
             )
 
             if result:
