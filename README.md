@@ -34,9 +34,28 @@ All services include speaker diarization (identifying who said what) and word-le
 
 | Service | Model | Type | Cost/hour | Speed | Word-Level JSON |
 |---------|--------|------|-----------|-------|-----------------|
-| **whisperx** | large-v3 | Local GPU | FREE | ~20 min/hr audio | Yes |
+| **whisperx** | large-v3 | Local (CTranslate2: CUDA/CPU only) | FREE | ~20 min/hr audio | Yes |
+| **whisper-cpp** | large-v3 (ggml) | Local — **any vendor GPU**: NVIDIA CUDA, AMD Vulkan/HIP, Intel Vulkan/SYCL, Apple Metal, CPU | FREE | GPU-dependent | Segments |
 | **whisperx-cloud** | large-v3 | Replicate API | $2.88 | 2-3 min | Optional |
-| **assemblyai** | Best | Cloud API | $1.08 | 3-4 min | Yes |
+| **assemblyai** | assemblyai-stt-3-7 | Cloud API | $0.23 (incl. diarization) | 3-4 min | Yes |
+
+### whisper.cpp backends (any-vendor local ASR)
+
+`whisper-cli` auto-selects the best backend compiled into the binary. Build whisper.cpp with the one for your GPU:
+
+| Vendor | CMake flag | Notes |
+|--------|-----------|-------|
+| NVIDIA | `-DGGML_CUDA=ON` | CUDA 12 |
+| AMD | `-DGGML_VULKAN=ON` or `-DGGML_HIP=ON` | Vulkan is universal (RADV); HIP for the ROCm toolchain |
+| Intel | `-DGGML_VULKAN=ON` or `-DGGML_SYCL=ON` | Vulkan via ANV/Mesa; SYCL via oneAPI |
+| Apple | Metal (default on macOS) | |
+| CPU | (default) | |
+
+Env knobs: `WHISPER_CPP_BIN` (binary path), `WHISPER_CPP_MODEL` (explicit .bin),
+`WHISPER_CPP_MODEL_NAME` (default `large-v3`; e.g. `base.en` for quick tests),
+`WHISPER_CPP_ARGS` (extra CLI flags, e.g. `--beam-size 5`), `WHISPER_CPP_LANGUAGE`,
+and `--force-cpu` maps to whisper-cli's `-ng`. Diarization still uses pyannote
+(same as the whisperx path), so `HF_TOKEN` is required.
 
 ### Transcription Commands
 

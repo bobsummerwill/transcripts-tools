@@ -430,6 +430,51 @@ def test_assemblyai():
         return False
 
 
+def test_whisper_cpp():
+    """Test whisper.cpp (whisper-cli) availability — local ASR for any vendor."""
+    print("\n" + "="*60)
+    print("Testing WHISPER.CPP (local ASR, any-vendor backends)")
+    print("="*60)
+
+    import shutil
+    from pathlib import Path as _Path
+
+    binary = os.environ.get("WHISPER_CPP_BIN", "").strip() or shutil.which("whisper-cli")
+    if not binary:
+        print("❌ whisper-cli not found")
+        print("   Arch: sudo pacman -S whisper-cpp")
+        print("   Or build from github.com/ggml-org/whisper.cpp with your GPU backend:")
+        print("     GGML_CUDA (NVIDIA) | GGML_VULKAN (AMD/Intel) | GGML_HIP (AMD)")
+        print("     GGML_SYCL (Intel) | Metal (macOS) — then set WHISPER_CPP_BIN")
+        return False
+
+    print(f"✅ whisper-cli found: {binary}")
+    import subprocess as _sp
+    try:
+        v = _sp.run([binary, "--help"], capture_output=True, text=True, timeout=10)
+        banner = (v.stdout or "").splitlines()
+        if banner:
+            print(f"   {banner[0][:80]}")
+    except Exception as e:
+        print(f"⚠️  could not probe binary: {e}")
+
+    model = os.environ.get("WHISPER_CPP_MODEL", "").strip()
+    if model:
+        ok = _Path(model).exists()
+        print(f"{'✅' if ok else '⚠️ '} WHISPER_CPP_MODEL: {model}{' (found)' if ok else ' (missing!)'}")
+    else:
+        name = os.environ.get("WHISPER_CPP_MODEL_NAME", "large-v3")
+        default_model = _Path(__file__).parent.parent / "models" / f"ggml-{name}.bin"
+        if default_model.exists():
+            print(f"✅ Model ready: {default_model}")
+        else:
+            print(f"ℹ️  Model ggml-{name}.bin not downloaded yet (auto-downloads on first use)")
+
+    print("   Backends are compiled into the binary; whisper-cli auto-selects the")
+    print("   best one (CUDA/Vulkan/HIP/SYCL/Metal/CPU).")
+    return True
+
+
 def test_whisperx():
     """Test WhisperX local transcription"""
     print("\n" + "="*60)
@@ -514,6 +559,7 @@ def main():
     print("LOCAL TRANSCRIPTION SERVICES")
     print("="*60)
     results['whisperx'] = test_whisperx()
+    results['whisper-cpp'] = test_whisper_cpp()
 
     # Test cloud transcription services
     print("\n" + "="*60)

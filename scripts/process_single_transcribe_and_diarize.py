@@ -237,7 +237,7 @@ def main():
     parser.add_argument(
         "--transcribers",
         required=True,
-        help="Comma-separated list of transcription services (whisperx,whisperx-cloud,assemblyai)"
+        help="Comma-separated list of transcription services (whisperx,whisper-cpp,whisperx-cloud,assemblyai)"
     )
     parser.add_argument("--output-dir", default="intermediates", help="Output directory")
     parser.add_argument("--force", action="store_true", help="Reprocess even if output exists")
@@ -253,7 +253,7 @@ def main():
     
     # Parse transcribers
     transcribers = [t.strip() for t in args.transcribers.split(',')]
-    valid_transcribers = {'whisperx', 'whisperx-cloud', 'assemblyai'}
+    valid_transcribers = {'whisperx', 'whisper-cpp', 'whisperx-cloud', 'assemblyai'}
     
     for transcriber in transcribers:
         if transcriber not in valid_transcribers:
@@ -285,7 +285,7 @@ def main():
         skip_reason = None
         if transcriber == 'assemblyai':
             _, skip_reason = validate_api_key('ASSEMBLYAI_API_KEY')
-        elif transcriber == 'whisperx':
+        elif transcriber in ('whisperx', 'whisper-cpp'):
             _, skip_reason = validate_api_key('HF_TOKEN')
         elif transcriber == 'whisperx-cloud':
             _, skip_reason = validate_api_key('REPLICATE_API_TOKEN')
@@ -309,6 +309,12 @@ def main():
         try:
             if transcriber == 'whisperx':
                 output_path = transcribe_whisperx(
+                    str(audio_path),
+                    args.output_dir,
+                    args.force_cpu,
+                )
+            elif transcriber == 'whisper-cpp':
+                output_path = transcribe_whisper_cpp(
                     str(audio_path),
                     args.output_dir,
                     args.force_cpu,
@@ -361,6 +367,129 @@ def main():
         sys.exit(1)
 
 
+# ============================================================================
+# Shared diarization + device helpers (used by whisperx and whisper-cpp)
+# ============================================================================
+
+def _apply_pyannote_torch_compat():
+    """Apply PyTorch>=2.6 torch.load compat patch before importing pyannote.
+
+    pyannote checkpoints reference OmegaConf classes that PyTorch's
+    weights_only=True default (2.6+) refuses to unpickle. Idempotent.
+    """
+    import torch
+    from packaging.version import Version
+    torch_version = Version(torch.__version__.split("+")[0])
+
+    if torch_version >= Version("2.6.0") and not hasattr(torch, '_whisperx_patched'):
+        _orig_torch_load = torch.load
+        def _torch_load_compat(*args, **kwargs):
+            kwargs["weights_only"] = False
+            return _orig_torch_load(*args, **kwargs)
+        torch.load = _torch_load_compat
+        torch._whisperx_patched = True
+        print("  ⚠ PyTorch>=2.6: patched torch.load for pyannote compatibility")
+
+
+def _pick_accelerator(force_cpu=False):
+    """Vendor-neutral accelerator pick: cuda (NVIDIA/ROCm), mps, xpu, or cpu."""
+    import torch
+    if force_cpu:
+        return "cpu"
+    if torch.cuda.is_available():
+        return "cuda"  # NVIDIA CUDA or AMD ROCm (both surface as torch.cuda)
+    if getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
+        return "mps"
+    if getattr(torch, "xpu", None) and torch.xpu.is_available():
+        return "xpu"
+    return "cpu"
+
+
+def _pyannote_diarize(diarize_source, hf_token, device):
+    """Run pyannote speaker-diarization-3.1 and return a (start, end, speaker) list.
+
+    diarize_source must be a 16 kHz mono WAV path (compressed input should be
+    converted by the caller; see _to_16k_mono_wav).
+    """
+    import warnings
+    import torch
+    from pyannote.audio import Pipeline
+
+    warnings.filterwarnings('ignore', category=UserWarning,
+                          module='pyannote.audio.utils.reproducibility',
+                          message='.*TensorFloat-32.*')
+
+    diarize_model = Pipeline.from_pretrained(
+        "pyannote/speaker-diarization-3.1",
+        token=hf_token
+    ).to(torch.device(device))  # cuda/rocm, mps (Apple), xpu (Intel), or cpu
+
+    diarize_segments = diarize_model(diarize_source)
+
+    # Extract annotation from pipeline output (may be wrapped in DiarizeOutput)
+    if hasattr(diarize_segments, 'speaker_diarization'):
+        annotation = diarize_segments.speaker_diarization
+    elif hasattr(diarize_segments, 'itertracks'):
+        annotation = diarize_segments
+    else:
+        annotation = diarize_segments.get('diarization', diarize_segments)
+
+    diarize_list = []
+    for segment, _, speaker in annotation.itertracks(yield_label=True):
+        diarize_list.append({
+            'start': segment.start,
+            'end': segment.end,
+            'speaker': speaker
+        })
+    return diarize_list
+
+
+def _to_16k_mono_wav(audio_path):
+    """Convert compressed audio to a 16 kHz mono WAV; returns (path, temp_file_or_None).
+
+    Returns the original path unchanged when no conversion is needed.
+    The caller is responsible for deleting the temp file when it is not None.
+    """
+    import tempfile
+    audio_path_obj = Path(audio_path)
+    if audio_path_obj.suffix.lower() == '.wav':
+        return audio_path, None
+
+    temp_wav = tempfile.NamedTemporaryFile(suffix='.wav', delete=False)
+    temp_wav.close()
+    cmd = ['ffmpeg', '-i', str(audio_path), '-ar', '16000', '-ac', '1', '-y', temp_wav.name]
+    try:
+        import subprocess as _sp
+        _sp.run(cmd, check=True, capture_output=True)
+        return temp_wav.name, temp_wav
+    except Exception:
+        if temp_wav:
+            os.unlink(temp_wav.name)
+        raise
+
+
+def _assign_speakers_by_overlap(segments, diarize_list):
+    """Assign each transcript segment the diarization speaker with max overlap.
+
+    NOTE: We deliberately use segment-level overlap matching (not word-level)
+    because whisperx.assign_word_speakers() corrupts text by replacing words
+    with '!!!' during word-level speaker reconstruction. This preserves the
+    original text perfectly.
+    """
+    for seg in segments:
+        seg_start = seg.get("start", 0)
+        seg_end = seg.get("end", 0)
+        best_speaker = "SPEAKER_00"
+        best_overlap = 0
+        for d in diarize_list:
+            overlap = min(seg_end, d["end"]) - max(seg_start, d["start"])
+            if overlap > best_overlap:
+                best_overlap = overlap
+                best_speaker = d["speaker"]
+        seg["speaker"] = best_speaker
+    return segments
+
+
 def transcribe_whisperx(audio_path, output_dir, force_cpu=False):
     """WhisperX local transcription with speaker diarization."""
     import time
@@ -373,25 +502,14 @@ def transcribe_whisperx(audio_path, output_dir, force_cpu=False):
     # CUDA library path setup for pip-installed NVIDIA packages
     ensure_nvidia_lib_path()
 
-    # ========================================================================
-    # CRITICAL: Apply PyTorch patches BEFORE importing whisperx/pyannote
-    # These libraries load model checkpoints on import, so patches must be first
-    # ========================================================================
+    # Apply the PyTorch>=2.6 compat patch before importing whisperx/pyannote
+    _apply_pyannote_torch_compat()
     import torch
-    from packaging.version import Version
-    torch_version = Version(torch.__version__.split("+")[0])
-
-    # PyTorch 2.6+ changed weights_only default to True, breaking pyannote checkpoints
-    if torch_version >= Version("2.6.0") and not hasattr(torch, '_whisperx_patched'):
-        _orig_torch_load = torch.load
-        def _torch_load_compat(*args, **kwargs):
-            kwargs["weights_only"] = False
-            return _orig_torch_load(*args, **kwargs)
-        torch.load = _torch_load_compat
-        torch._whisperx_patched = True
-        print("  ⚠ PyTorch>=2.6: patched torch.load for pyannote compatibility")
+    import whisperx
 
     # TF32 settings - PyTorch 2.9+ uses new API (CUDA/ROCm only)
+    from packaging.version import Version
+    torch_version = Version(torch.__version__.split("+")[0])
     if torch.cuda.is_available():
         if torch_version >= Version("2.9.0"):
             torch.backends.cudnn.conv.fp32_precision = 'tf32'
@@ -400,10 +518,6 @@ def transcribe_whisperx(audio_path, output_dir, force_cpu=False):
             torch.backends.cuda.matmul.allow_tf32 = True
             torch.backends.cudnn.allow_tf32 = True
 
-    # NOW import whisperx/pyannote (after patches applied)
-    import whisperx
-    from pyannote.audio import Pipeline
-
     # ========================================================================
     # GPU CLEANUP - Clears PyTorch cache to free VRAM
     # ========================================================================
@@ -411,31 +525,15 @@ def transcribe_whisperx(audio_path, output_dir, force_cpu=False):
     if torch.cuda.is_available() and not force_cpu:
         print("  ✓ GPU memory cleared")
 
-    # Suppress pyannote warnings
-    warnings.filterwarnings('ignore', category=UserWarning,
-                          module='pyannote.audio.utils.reproducibility',
-                          message='.*TensorFloat-32.*')
-
-    # Get HuggingFace token
+    # Get HuggingFace token (pyannote diarization)
     hf_token = os.environ.get('HF_TOKEN')
     if not hf_token:
         raise ValueError("HF_TOKEN environment variable not set")
 
-    # Setup device - vendor neutral: CUDA/ROCm, Apple Metal (MPS), Intel XPU,
-    # or CPU fallback. WhisperX (CTranslate2) supports cuda and cpu natively;
-    # on MPS/XPU we fall back to CPU for the Whisper pass and keep the
-    # accelerator for pyannote diarization where PyTorch device strings work.
-    if force_cpu:
-        device = "cpu"
-    elif torch.cuda.is_available():
-        device = "cuda"  # NVIDIA CUDA or AMD ROCm (both surface as torch.cuda)
-    elif getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
-        device = "mps"
-    elif getattr(torch, "xpu", None) and torch.xpu.is_available():
-        device = "xpu"
-    else:
-        device = "cpu"
-
+    # Vendor-neutral device: CUDA/ROCm, Apple Metal (MPS), Intel XPU, CPU.
+    # CTranslate2 supports cuda/cpu only; on MPS/XPU the ASR pass runs on
+    # CPU while pyannote diarization still uses the accelerator.
+    device = _pick_accelerator(force_cpu)
     asr_device = device if device in ("cuda", "cpu") else "cpu"
     if device not in ("cuda", "cpu") and not force_cpu:
         print(f"  ⚠ Whisper/CTranslate2 does not support '{device}'; ASR will run on CPU (diarization still uses {device})")
@@ -523,73 +621,18 @@ def transcribe_whisperx(audio_path, output_dir, force_cpu=False):
     if result is None:
         raise RuntimeError("Transcription failed - no result obtained")
     
-    # Step 2: Diarize
+    # Step 2: Diarize with pyannote (shared helper)
     print("  → Diarizing...")
-    
-    # Convert compressed audio to 16kHz mono WAV for pyannote if needed
     audio_path_obj = Path(audio_path)
-    temp_wav = None
-    diarize_path = audio_path
-    
-    if audio_path_obj.suffix.lower() in {'.mp3', '.m4a', '.opus', '.flac', '.ogg', '.webm', '.aac'}:
-        temp_wav = tempfile.NamedTemporaryFile(suffix='.wav', delete=False)
-        temp_wav.close()
-        
-        cmd = ['ffmpeg', '-i', audio_path, '-ar', '16000', '-ac', '1', '-y', temp_wav.name]
-        try:
-            subprocess.run(cmd, check=True, capture_output=True)
-            diarize_path = temp_wav.name
-        except subprocess.CalledProcessError:
-            if temp_wav:
-                os.unlink(temp_wav.name)
-            temp_wav = None
+    diarize_path, temp_wav = _to_16k_mono_wav(audio_path)
     
     try:
-        diarize_model = Pipeline.from_pretrained(
-            "pyannote/speaker-diarization-3.1",
-            token=hf_token
-        ).to(torch.device(device))  # cuda/rocm, mps (Apple), xpu (Intel), or cpu
-        
-        diarize_segments = diarize_model(diarize_path)
-        
-        # Step 3: Assign speakers via segment-level overlap
-        # NOTE: We skip whisperx.assign_word_speakers() because it corrupts text
-        # by replacing words with '!!!' during word-level speaker reconstruction.
-        # Instead, we match each transcript segment to the diarization speaker
-        # with the most temporal overlap. This preserves the original text perfectly.
+        diarize_list = _pyannote_diarize(diarize_path, hf_token, device)
+
+        # Step 3: Assign speakers via segment-level overlap (shared helper)
         print("  → Assigning speakers (segment-level matching)...")
-        
-        # Extract annotation from pipeline output (may be wrapped in DiarizeOutput)
-        if hasattr(diarize_segments, 'speaker_diarization'):
-            annotation = diarize_segments.speaker_diarization
-        elif hasattr(diarize_segments, 'itertracks'):
-            annotation = diarize_segments
-        else:
-            # Try treating it as a dict-like
-            annotation = diarize_segments.get('diarization', diarize_segments)
-        
-        diarize_list = []
-        for segment, _, speaker in annotation.itertracks(yield_label=True):
-            diarize_list.append({
-                'start': segment.start,
-                'end': segment.end,
-                'speaker': speaker
-            })
-        
-        # Assign speaker to each transcript segment by max overlap
-        for seg in result["segments"]:
-            seg_start = seg.get("start", 0)
-            seg_end = seg.get("end", 0)
-            best_speaker = "SPEAKER_00"
-            best_overlap = 0
-            for d in diarize_list:
-                overlap = min(seg_end, d["end"]) - max(seg_start, d["start"])
-                if overlap > best_overlap:
-                    best_overlap = overlap
-                    best_speaker = d["speaker"]
-            seg["speaker"] = best_speaker
-        
         result_with_speakers = result
+        _assign_speakers_by_overlap(result_with_speakers["segments"], diarize_list)
         
         # Count speakers
         speakers = set()
@@ -623,6 +666,197 @@ def transcribe_whisperx(audio_path, output_dir, force_cpu=False):
         
         return output_path
         
+    finally:
+        if temp_wav and os.path.exists(temp_wav.name):
+            os.unlink(temp_wav.name)
+
+
+# ============================================================================
+# whisper.cpp local transcription (ggml) — works on ALL vendors:
+#   NVIDIA (CUDA), AMD (Vulkan/HIP), Intel (Vulkan/SYCL), Apple (Metal), CPU.
+# whisper-cli auto-selects the best backend compiled into the binary.
+# ============================================================================
+
+WHISPER_CPP_HF_BASE = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main"
+
+
+def _find_whisper_cpp_bin():
+    """Locate the whisper.cpp CLI: $WHISPER_CPP_BIN, then PATH ('whisper-cli')."""
+    import shutil
+    env_bin = os.environ.get('WHISPER_CPP_BIN', '').strip()
+    if env_bin:
+        if Path(env_bin).exists():
+            return env_bin
+        raise ValueError(f"WHISPER_CPP_BIN points at a missing file: {env_bin}")
+    found = shutil.which('whisper-cli')
+    if found:
+        return found
+    raise ValueError(
+        "whisper-cli not found. Install it (Arch: sudo pacman -S whisper-cpp) or "
+        "build from https://github.com/ggml-org/whisper.cpp with the backend for "
+        "your GPU (GGML_CUDA / GGML_VULKAN / GGML_HIP / GGML_SYCL / Metal), then "
+        "set WHISPER_CPP_BIN=/path/to/whisper-cli"
+    )
+
+
+def _ensure_whisper_cpp_model():
+    """Resolve the ggml model path, downloading it if missing.
+
+    Order: $WHISPER_CPP_MODEL (explicit path) -> models/ggml-<name>.bin in the
+    project root (auto-download from ggerganov/whisper.cpp). Default name:
+    large-v3; override with WHISPER_CPP_MODEL_NAME (e.g. 'base.en' for a
+    quick 148MB model).
+    """
+    import urllib.request
+
+    explicit = os.environ.get('WHISPER_CPP_MODEL', '').strip()
+    if explicit:
+        if Path(explicit).exists():
+            return explicit
+        raise ValueError(f"WHISPER_CPP_MODEL points at a missing file: {explicit}")
+
+    name = os.environ.get('WHISPER_CPP_MODEL_NAME', 'large-v3').strip()
+    model_dir = Path(__file__).parent.parent / "models"
+    model_path = model_dir / f"ggml-{name}.bin"
+
+    if model_path.exists():
+        return str(model_path)
+
+    model_dir.mkdir(parents=True, exist_ok=True)
+    url = f"{WHISPER_CPP_HF_BASE}/ggml-{name}.bin"
+    print(f"  → Downloading ggml-{name}.bin (~once) from ggerganov/whisper.cpp ...")
+    tmp = model_path.with_suffix(".bin.part")
+    urllib.request.urlretrieve(url, tmp)
+    os.replace(tmp, model_path)
+    return str(model_path)
+
+
+def _run_whisper_cli_asr(audio_path):
+    """Run whisper-cli ASR and return segments [{start, end, text}] in seconds.
+
+    The binary auto-selects its best compiled backend (CUDA/Vulkan/HIP/SYCL/
+    Metal/CPU). Set WHISPER_CPP_ARGS for extra flags (e.g. '--beam-size 5').
+    """
+    import shlex
+    import subprocess
+
+    binary = _find_whisper_cpp_bin()
+    model = _ensure_whisper_cpp_model()
+
+    # whisper-cli ingests 16 kHz mono WAV most reliably; convert like pyannote.
+    wav_path, temp_wav = _to_16k_mono_wav(audio_path)
+    outbase = None
+    try:
+        import tempfile
+        out_fd = tempfile.NamedTemporaryFile(prefix="whispercpp_", suffix="", delete=False)
+        out_fd.close()
+        outbase = out_fd.name
+
+        threads = str(min(8, os.cpu_count() or 4))
+        cmd = [binary, "-m", model, "-f", wav_path, "-oj", "-of", outbase,
+               "-np", "-t", threads]
+        if os.environ.get("WHISPER_CPP_LANGUAGE"):
+            cmd += ["-l", os.environ["WHISPER_CPP_LANGUAGE"]]
+        extra = os.environ.get("WHISPER_CPP_ARGS", "").strip()
+        if extra:
+            cmd += shlex.split(extra)
+
+        print(f"  → Transcribing with whisper-cli ({binary})...")
+        print(f"  → Model: {model}")
+        proc = subprocess.run(cmd, capture_output=True, text=True)
+        if proc.returncode != 0:
+            tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-5:]
+            raise RuntimeError("whisper-cli failed:\n" + "\n".join(tail))
+
+        json_path = Path(outbase + ".json")
+        import json as _json
+        with open(json_path, "r", encoding="utf-8") as f:
+            data = _json.load(f)
+
+        segments = []
+        # whisper.cpp >= 1.9 writes "transcription"; keep "transcript" as a
+        # fallback for older builds.
+        items = data.get("transcription") or data.get("transcript") or []
+        for item in items:
+            text = (item.get("text") or "").strip()
+            offsets = item.get("offsets", {})
+            start_ms = offsets.get("from", 0)
+            end_ms = offsets.get("to", start_ms)
+            if text:
+                segments.append({
+                    "start": start_ms / 1000.0,
+                    "end": end_ms / 1000.0,
+                    "text": text,
+                })
+
+        if not segments:
+            raise RuntimeError("whisper-cli produced no transcript segments")
+
+        # Surface the compiled backends from the JSON "systeminfo" field,
+        # e.g. "VULKAN = 1" or "CUDA = 1" or CPU feature flags.
+        systeminfo = (data.get("systeminfo") or "").strip()
+        if systeminfo:
+            enabled = [tok.strip() for tok in systeminfo.split("|")
+                       if tok.strip() and tok.strip().endswith("= 1")]
+            if enabled:
+                print(f"  → Backends: {', '.join(enabled[:8])}")
+
+        return segments
+    finally:
+        if temp_wav and os.path.exists(temp_wav.name):
+            os.unlink(temp_wav.name)
+        if outbase:
+            for suffix in (".json", ".txt", ".srt", ".tsv", ".lrc", ".csv", ".wts", ".vtt"):
+                candidate = Path(outbase + suffix)
+                if candidate.exists():
+                    try:
+                        candidate.unlink()
+                    except OSError:
+                        pass
+
+
+def transcribe_whisper_cpp(audio_path, output_dir, force_cpu=False):
+    """whisper.cpp local transcription with pyannote speaker diarization.
+
+    Works on every vendor: the ggml binary picks its compiled backend
+    (NVIDIA CUDA, AMD Vulkan/HIP, Intel Vulkan/SYCL, Apple Metal, or CPU),
+    while diarization uses PyTorch (CUDA/ROCm/MPS/XPU/CPU) as in the
+    whisperx path.
+    """
+    import time
+
+    hf_token = os.environ.get('HF_TOKEN')
+    if not hf_token:
+        raise ValueError("HF_TOKEN environment variable not set (pyannote diarization)")
+
+    if force_cpu and not os.environ.get("WHISPER_CPP_ARGS"):
+        os.environ["WHISPER_CPP_ARGS"] = "-ng"  # no-GPU flag for whisper-cli
+
+    start = time.time()
+    audio_path_obj = Path(audio_path)
+
+    segments = _run_whisper_cli_asr(str(audio_path_obj))
+
+    # Diarize with pyannote on the best PyTorch device
+    device = _pick_accelerator(force_cpu=False)
+    print(f"  → Diarizing (pyannote on {device})...")
+    diarize_path, temp_wav = _to_16k_mono_wav(str(audio_path_obj))
+    try:
+        diarize_list = _pyannote_diarize(diarize_path, hf_token, device)
+        _assign_speakers_by_overlap(segments, diarize_list)
+
+        speakers = set(seg.get("speaker") for seg in segments)
+        print(f"  → Detected {len(speakers)} speakers")
+
+        output_path = save_transcript_files(
+            output_dir,
+            audio_path_obj.stem,
+            "whisper-cpp",
+            segments,
+        )
+        elapsed = time.time() - start
+        print(f"  → Completed in {elapsed:.1f}s ({elapsed/60:.1f} min)")
+        return output_path
     finally:
         if temp_wav and os.path.exists(temp_wav.name):
             os.unlink(temp_wav.name)

@@ -11,7 +11,7 @@ Transcribe audio files using local WhisperX (GPU) or cloud services (AssemblyAI,
 ## Arguments
 
 - `<audio_file>` - Path to audio file (mp3, wav, m4a, etc.)
-- `--transcribers` - Comma-separated list: whisperx, assemblyai, whisperx-cloud (default: whisperx)
+- `--transcribers` - Comma-separated list: whisperx, whisper-cpp, assemblyai, whisperx-cloud (default: whisperx)
 - `--force` - Reprocess even if output exists
 - `--force-cpu` - Force CPU mode for WhisperX (slower)
 
