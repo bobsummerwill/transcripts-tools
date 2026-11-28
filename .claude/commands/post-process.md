@@ -12,26 +12,29 @@ Run AI post-processing on transcripts to fix technical terms, names, and formatt
 
 - `<transcript_file>` - Path to transcript file (.md or .txt from intermediates/)
 - `--processors` - Comma-separated list of AI processors (default: opus)
-- `--mode` - `hosted` (OpenRouter API) or `local` (ollama) (default: hosted)
+- `--mode` - `hosted` (direct provider APIs + OpenRouter) or `local` (llama.cpp server) (default: hosted)
 
 ## Available Processors
 
-### Hosted (OpenRouter API)
+### Hosted
 | Processor | Model | Context | Best For |
 |-----------|-------|---------|----------|
-| opus | Claude Opus 4.6 | 1M | Premium quality |
-| gemini | Gemini 3.1 Pro | 1M | Long documents |
-| grok | Grok 4 | 256K | High benchmark performance |
-| qwen | Qwen3.5 Plus | 1M | Multilingual, open weights |
+| opus | Claude Opus 5.5 | 1M | Premium quality |
+| sonnet | Claude Sonnet 5.5 | 1M | Fast, high quality, cheaper |
+| gemini | Gemini 4 Neon | 1M | Long documents, technical |
+| grok | Grok 4.7 | 500K | High benchmark performance |
+| qwen | Qwen3.8 Max | 1M | Multilingual, open weights |
+| deepseek | DeepSeek V4.1 Flash | 1M | Ultra-cheap bulk runs |
+| gpt | GPT-6.2 Sol | 1M+ | OpenAI-native |
 
-### Local (ollama, requires 2x RTX 3090)
-| Processor | Model | VRAM |
-|-----------|-------|------|
-| glm | GLM-4.7-Flash | ~19GB |
-| deepseek-local | DeepSeek-R1 70B | ~40GB |
-| qwen-local | Qwen3 72B | ~45GB |
-| mistral-local | Mixtral 8x7B | ~27GB |
-| llama-local | Llama 3.3 70B | ~40GB |
+### Local (llama.cpp llama-server via `LOCAL_BASE_URL`)
+| Processor | Model |
+|-----------|-------|
+| deepseek-local | DeepSeek V4.1 Flash |
+| glm | GLM-4.7-Flash |
+| qwen-local | Qwen3 72B |
+| mistral-local | Mixtral 8x7B |
+| llama-local | Llama 3.3 70B |
 
 ## Instructions
 
@@ -41,7 +44,7 @@ When the user invokes this command:
 
 2. **Check environment**:
    ```bash
-   source setup_env.sh && echo "OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:+SET}"
+   source setup_env.sh && echo "ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:+SET} GEMINI_API_KEY: ${GEMINI_API_KEY:+SET} OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:+SET}"
    ```
 
 3. **Run post-processing**:
@@ -51,19 +54,19 @@ When the user invokes this command:
 
 4. **Report results**:
    - Output location: `outputs/<episode-name>/<episode-name>_<transcriber>_<processor>.md`
-   - Processing time and token usage
+   - Processing time
 
 ## Examples
 
 ```bash
 # Single high-quality processor
-/post-process intermediates/episode001/episode001_whisperx.md --processors opus
+/post-process intermediates/episode001/episode001_assemblyai.md --processors opus
 
 # All hosted processors
-/post-process intermediates/episode001/episode001_whisperx.md --processors opus,gemini,grok,qwen
+/post-process intermediates/episode001/episode001_assemblyai.md --processors opus,sonnet,gemini,grok,qwen,deepseek,gpt
 
-# Local mode (requires 2x RTX 3090)
-/post-process intermediates/episode001/episode001_whisperx.md --processors glm --mode local
+# Local mode (home-lab llama.cpp server)
+/post-process intermediates/episode001/episode001_assemblyai.md --processors deepseek-local --mode local
 ```
 
 ## Output Structure
@@ -71,8 +74,7 @@ When the user invokes this command:
 ```
 outputs/
   episode001/
-    episode001_whisperx_opus.md
-    episode001_whisperx_opus.txt
-    episode001_whisperx_gemini.md
+    episode001_assemblyai_opus.md
+    episode001_assemblyai_gemini.md
     ...
 ```

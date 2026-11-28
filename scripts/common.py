@@ -110,9 +110,8 @@ def ensure_nvidia_lib_path():
             if os.path.isdir(os.path.join(nvidia_base, entry, "lib"))
         ]
 
-    # 2. Fallback: check Ollama's bundled CUDA libraries
-    #    When no system CUDA toolkit or pip nvidia packages are installed,
-    #    Ollama bundles CUDA 12 libs at /usr/local/lib/ollama/cuda_v12/
+    # 2. Fallback: check for bundled CUDA 12 libraries (e.g. an
+    #    ollama install at /usr/local/lib/ollama/cuda_v12)
     if not nvidia_lib_dirs:
         ollama_cuda = "/usr/local/lib/ollama/cuda_v12"
         if os.path.isdir(ollama_cuda):

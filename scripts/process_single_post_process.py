@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """
-AI transcript post-processor for Ethereum/blockchain content.
+AI transcript post-processor.
 Batch process transcripts with multiple AI providers.
-Supports hosted models via direct provider APIs/OpenRouter and local models via ollama.
+Supports hosted models via direct provider APIs/OpenRouter and local models
+served by a llama.cpp OpenAI-compatible server (llama-server).
 """
 
 import os
@@ -55,7 +56,7 @@ def run_with_retries(fn, max_attempts=3, base_delay=5.0):
 
 
 # ============================================================================
-# Model Configuration: Hosted + Local (ollama)
+# Model Configuration: Hosted + Local (llama.cpp llama-server)
 # ============================================================================
 # Hosted models use direct provider APIs where configured, plus OpenRouter for
 # shared OpenAI-compatible routes.
@@ -73,16 +74,17 @@ def run_with_retries(fn, max_attempts=3, base_delay=5.0):
 # │ gpt       │ GPT-6.2 Sol         │ Direct OpenAI API                 │ 1M+     │
 # └───────────┴─────────────────────┴───────────────────────────────────┴─────────┘
 #
-# LOCAL MODELS (ollama, fit on 48GB):
-# ┌────────────────┬─────────────────────┬────────────────────────┬─────────┐
-# │ Processor      │ Model               │ ollama ID              │ VRAM    │
-# ├────────────────┼─────────────────────┼────────────────────────┼─────────┤
-# │ glm            │ GLM-4.7-Flash       │ glm-4.7-flash:q4_K_M   │ ~19GB   │
-# │ deepseek-local │ DeepSeek-R1 70B     │ deepseek-r1:70b        │ ~40GB   │
-# │ qwen-local     │ Qwen3 72B           │ qwen3:72b              │ ~45GB   │
-# │ mistral-local  │ Mixtral 8x7B        │ mixtral:8x7b           │ ~27GB   │
-# │ llama-local    │ Llama 3.3 70B       │ llama3.3:70b           │ ~40GB   │
-# └────────────────┴─────────────────────┴────────────────────────┴─────────┘
+# LOCAL MODELS (llama.cpp llama-server, OpenAI-compatible, fit on 48GB):
+# ┌────────────────┬─────────────────────┬──────────────────────────────┐
+# │ Processor      │ Model               │ llama.cpp model ID           │
+# ├────────────────┼─────────────────────┼──────────────────────────────┤
+# │ deepseek-local │ DeepSeek V4.1 Flash │ deepseek-v4.1-flash          │
+# │ glm            │ GLM-4.7-Flash       │ glm-4.7-flash                │
+# │ qwen-local     │ Qwen3 72B            │ qwen3-72b                    │
+# │ mistral-local  │ Mixtral 8x7B         │ mixtral-8x7b                 │
+# │ llama-local    │ Llama 3.3 70B        │ llama-3.3-70b                │
+# └────────────────┴─────────────────────┴──────────────────────────────┘
+# Point LOCAL_BASE_URL at your llama-server (e.g. http://100.103.20.81:8080/v1).
 #
 # See AI_PROVIDERS.md for full documentation.
 # ============================================================================
@@ -103,16 +105,21 @@ OPENROUTER_MAX_TOKENS = {
     'default': 8192,    # Default for others
 }
 
-# Local model mapping (ollama model names)
-# Models that fit on 48GB (dual 3090s) - maximized for quality
-# Note: These are DIFFERENT models than the hosted versions
+# Local model mapping (llama.cpp llama-server model IDs).
+# The server must be started with these models loaded (e.g. your
+# camel + donkey rig serving deepseek-v4.1-flash). Point local mode
+# at the server with LOCAL_BASE_URL (default: your home-lab endpoint).
+LOCAL_BASE_URL = os.environ.get('LOCAL_BASE_URL', 'http://100.103.20.81:8080/v1')
+
 LOCAL_MODELS = {
-    'glm': 'glm-4.7-flash:q4_K_M',        # 30B MoE, 3B active, ~19GB VRAM
-    'deepseek-local': 'deepseek-r1:70b',  # 70B distilled (not V3.2), ~40GB Q4
-    'qwen-local': 'qwen3:72b',            # 72B dense (not Max), ~45GB Q4
-    'mistral-local': 'mixtral:8x7b',       # 47B MoE (8x7B), ~27GB Q4
-    'llama-local': 'llama3.3:70b',        # 70B Llama 3.3 (not Llama 4), ~40GB Q4
+    'deepseek-local': 'deepseek-v4.1-flash',  # DeepSeek V4.1 Flash (home lab)
+    'glm': 'glm-4.7-flash',                    # GLM-4.7-Flash
+    'qwen-local': 'qwen3-72b',                  # Qwen3 72B dense
+    'mistral-local': 'mixtral-8x7b',            # Mixtral 8x7B MoE
+    'llama-local': 'llama-3.3-70b',            # Llama 3.3 70B
 }
+
+LOCAL_MAX_OUTPUT_TOKENS = int(os.environ.get('LOCAL_MAX_OUTPUT_TOKENS', '65536'))
 
 # Models that require hosted APIs (no local option for 48GB)
 HOSTED_ONLY_MODELS = {
@@ -172,75 +179,38 @@ PROCESSOR_ALIASES = {
 # GPU Validation for Local Mode
 # ============================================================================
 
-def validate_dual_3090():
-    """Validate dual RTX 3090 setup. Hard fail if not detected.
+def validate_local_server():
+    """Validate the llama.cpp server that local mode targets.
 
-    Local mode requires exactly 2x RTX 3090 GPUs (48GB total VRAM)
-    for running the configured local models via ollama. This is an
-    intentional hard requirement, not a general local-inference feature.
+    Local mode is served by the fixed home-lab rig (2x RTX 3090, 48GB VRAM)
+    running llama-server; this client machine only needs to reach its
+    OpenAI-compatible endpoint. The hardware requirement lives on the
+    server host, so here we verify reachability and that at least one
+    configured model is actually loaded.
     """
+    import urllib.request
+    import urllib.error
+
     try:
-        import torch
-    except ImportError:
-        print("ERROR: PyTorch not installed. Local mode requires PyTorch with CUDA.")
-        print("Install with: pip install torch")
+        req = urllib.request.Request(LOCAL_BASE_URL.rstrip('/') + "/models", method="GET")
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            import json as _json
+            served = [m.get("id") for m in _json.load(resp).get("data", [])]
+    except urllib.error.URLError as e:
+        print(f"ERROR: llama.cpp server not reachable at {LOCAL_BASE_URL}: {e.reason}")
+        print("The home-lab rig (2x RTX 3090) runs llama-server; make sure it is up,")
+        print("or point LOCAL_BASE_URL at the right host.")
         sys.exit(1)
 
-    if not torch.cuda.is_available():
-        print("ERROR: CUDA not available. Local mode requires 2x RTX 3090 GPUs.")
+    if not served:
+        print(f"ERROR: llama.cpp server at {LOCAL_BASE_URL} has no models loaded.")
         sys.exit(1)
 
-    gpu_count = torch.cuda.device_count()
-    if gpu_count < 2:
-        print(f"ERROR: Found {gpu_count} GPU(s). Local mode requires 2x RTX 3090 GPUs.")
-        sys.exit(1)
-
-    # Validate both GPUs are RTX 3090
-    for i in range(2):
-        name = torch.cuda.get_device_name(i)
-        if "3090" not in name:
-            print(f"ERROR: GPU {i} is '{name}'. Local mode requires RTX 3090.")
-            sys.exit(1)
-
-    gpu0 = torch.cuda.get_device_name(0)
-    gpu1 = torch.cuda.get_device_name(1)
-    print(f"✅ Validated: 2x RTX 3090 detected")
-    print(f"   GPU 0: {gpu0}")
-    print(f"   GPU 1: {gpu1}")
+    print(f"✅ llama.cpp server OK at {LOCAL_BASE_URL}")
+    print(f"   Served models: {', '.join(served)}")
 
 
-def check_ollama_available():
-    """Check if ollama is installed and running."""
-    import shutil
-    import subprocess
 
-    # Check if ollama binary exists
-    if not shutil.which('ollama'):
-        print("ERROR: ollama not installed.")
-        print("Install from: https://ollama.ai")
-        sys.exit(1)
-
-    # Check if ollama server is running
-    try:
-        result = subprocess.run(
-            ['ollama', 'list'],
-            capture_output=True,
-            text=True,
-            timeout=5
-        )
-        if result.returncode != 0:
-            print("ERROR: ollama server not running.")
-            print("Start with: ollama serve")
-            sys.exit(1)
-    except subprocess.TimeoutExpired:
-        print("ERROR: ollama server not responding.")
-        print("Start with: ollama serve")
-        sys.exit(1)
-    except Exception as e:
-        print(f"ERROR: Could not connect to ollama: {e}")
-        sys.exit(1)
-
-    print("✅ ollama is available")
 
 
 # ============================================================================
@@ -458,10 +428,8 @@ def build_prompt(transcript):
 
 
 def process_with_local_model(transcript, processor):
-    """Process transcript using local ollama model.
-
-    Supported local models (48GB dual 3090s):
-      glm, deepseek-local, qwen-local, mistral-local, llama-local
+    """Process transcript using a local llama.cpp server via its
+    OpenAI-compatible API (llama-server), with streaming.
 
     Args:
         transcript: The raw transcript text to process
@@ -471,31 +439,44 @@ def process_with_local_model(transcript, processor):
         Processed transcript text
     """
     try:
-        import ollama
+        from openai import OpenAI
     except ImportError:
-        raise ImportError("ollama package not installed. Install with: pip install ollama")
+        raise ImportError("openai package not installed. Install with: pip install openai")
 
     model_name = LOCAL_MODELS.get(processor)
     if not model_name:
-        raise ValueError(f"Processor '{processor}' not available locally. Only 'glm' supports local mode.")
+        raise ValueError(f"Processor '{processor}' not available locally.")
 
+    client = OpenAI(base_url=LOCAL_BASE_URL, api_key="no-key-required")
     prompt = build_prompt(transcript)
 
-    print(f"      Processing locally with {model_name}: ", end='', flush=True)
+    print(f"      Processing locally with {model_name} @ {LOCAL_BASE_URL}: ", end='', flush=True)
 
-    # Use ollama chat API
-    response = ollama.chat(
+    result = ""
+    chunk_count = 0
+
+    stream = client.chat.completions.create(
         model=model_name,
         messages=[
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": prompt}
         ],
-        options={
-            "num_ctx": int(os.environ.get("OLLAMA_NUM_CTX", "131072")),  # Context window
-        }
+        max_tokens=LOCAL_MAX_OUTPUT_TOKENS,
+        stream=True,
     )
 
-    result = response['message']['content']
+    for chunk in stream:
+        if chunk.choices:
+            delta = chunk.choices[0].delta
+            # Only capture content, NOT reasoning_content (chain-of-thought
+            # which pollutes transcripts; llama.cpp exposes it separately).
+            text = getattr(delta, "content", None)
+            if text:
+                result += text
+                chunk_count += 1
+                if chunk_count % 100 == 0:
+                    print(".", end='', flush=True)
+
     print(" ✓")
     return result
 
@@ -829,7 +810,7 @@ def process_single_combination(transcript_path, provider, api_keys, mode='hosted
         transcript_path: Path to transcript file
         provider: Processor name (opus, gemini, glm, etc.)
         api_keys: Dict with optional 'openrouter' and 'direct' keys for hosted mode
-        mode: 'hosted' (direct APIs/OpenRouter) or 'local' (ollama)
+        mode: 'hosted' (direct APIs/OpenRouter) or 'local' (llama.cpp llama-server)
     """
     start_time = time.time()
 
@@ -917,7 +898,7 @@ def main():
     parser.add_argument("--processors", required=True,
                        help="Comma-separated processors. Hosted: opus,sonnet,gemini,grok,qwen,deepseek,gpt. Local-only: glm,deepseek-local,qwen-local,mistral-local,llama-local")
     parser.add_argument("--mode", choices=['hosted', 'local'], default='hosted',
-                       help="Run models via hosted APIs (OpenRouter/direct, default) or locally via ollama (local)")
+                       help="Run models via hosted APIs (OpenRouter/direct, default) or a local llama.cpp server (local)")
     parser.add_argument("--parallel", type=int, default=0, metavar='N',
                        help="Number of parallel workers (default: 0 = all jobs in parallel). Use 1 for sequential.")
 
@@ -929,7 +910,7 @@ def main():
     valid_processors = {
         # Hosted (direct Anthropic / direct Google / OpenRouter + direct API)
         'opus', 'sonnet', 'gemini', 'grok', 'qwen', 'deepseek', 'gpt',
-        # Local-only (ollama) - models that fit on 48GB
+        # Local-only (llama.cpp llama-server)
         'glm', 'deepseek-local', 'qwen-local', 'mistral-local', 'llama-local',
     }
 
@@ -944,30 +925,24 @@ def main():
     # Handle local vs hosted mode
     if args.mode == 'local':
         print("\n" + "="*70)
-        print("LOCAL MODE - Running models via ollama")
+        print("LOCAL MODE - Running models via llama.cpp server")
         print("="*70)
 
-        # Validate hardware: require exactly 2x RTX 3090
-        validate_dual_3090()
-
-        # Validate ollama is available
-        check_ollama_available()
+        # Validate the llama.cpp server (the home-lab rig does the GPU work)
+        validate_local_server()
 
         # Validate all requested processors support local mode
         unsupported = [p for p in processors if p not in LOCAL_MODELS]
         if unsupported:
             print(f"\nERROR: Processor(s) not available locally: {', '.join(unsupported)}")
-            print(f"\nAvailable local models (fit on 48GB dual 3090s):")
-            print(f"  glm            → GLM-4.7-Flash (~19GB)")
-            print(f"  deepseek-local → DeepSeek-R1 70B (~40GB)")
-            print(f"  qwen-local     → Qwen3 72B (~45GB)")
-            print(f"  mistral-local  → Mixtral 8x7B (~27GB)")
-            print(f"  llama-local    → Llama 3.3 70B (~40GB)")
+            print(f"\nAvailable local models (llama.cpp server):")
+            for name in sorted(LOCAL_MODELS):
+                print(f"  {name:<15} → {LOCAL_MODELS[name]}")
             print(f"\nUse --mode hosted for: {', '.join(sorted(HOSTED_ONLY_MODELS))}")
             sys.exit(1)
 
         # Show which local models will be used
-        print("\nLocal models via ollama:")
+        print(f"\nLocal models via llama.cpp server at {LOCAL_BASE_URL}:")
         for proc in processors:
             model_name = LOCAL_MODELS.get(proc, 'unknown')
             print(f"  {proc}: {model_name}")
@@ -978,7 +953,7 @@ def main():
         local_only = [p for p in processors if p in LOCAL_MODELS and p not in OPENROUTER_MODELS]
         if local_only:
             print(f"\nERROR: Processor(s) only available in local mode: {', '.join(local_only)}")
-            print(f"\nThese are local-only models for ollama inference.")
+            print(f"\nThese are local-only models served by the llama.cpp server (LOCAL_BASE_URL).")
             print(f"Use --mode local to run these.")
             sys.exit(1)
 
@@ -1108,7 +1083,7 @@ def main():
         return tp.name, proc, result, elapsed
 
     if args.mode == 'local':
-        # ollama serves one model at a time on the dual-3090 box; run sequentially
+        # llama-server serves one model at a time on the rig; run sequentially
         # unless the user explicitly asks for more workers.
         parallel_workers = args.parallel if args.parallel > 0 else 1
     else:

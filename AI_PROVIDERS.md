@@ -3,7 +3,7 @@
 Hosted post-processing uses direct Anthropic access for Opus/Sonnet, the **direct Google Gemini API** for Gemini, **OpenRouter** for Grok/Qwen/DeepSeek, and direct OpenAI access for GPT-6.2 Sol.
 Get your OpenRouter key from: https://openrouter.ai/keys, your Anthropic key from the Anthropic Console, and your Gemini key from https://aistudio.google.com/apikey.
 
-**Local Mode**: 5 models run locally via ollama on dual RTX 3090s (48GB).
+**Local Mode**: models served by a llama.cpp `llama-server` (OpenAI-compatible API) on the home-lab rig.
 
 ## Hosted Models
 
@@ -17,15 +17,15 @@ Get your OpenRouter key from: https://openrouter.ai/keys, your Anthropic key fro
 | **deepseek** | DeepSeek V4.1 Flash | OpenRouter | `deepseek/deepseek-flash` | 1M | Open |
 | **gpt** | GPT-6.2 Sol | Direct OpenAI API | `gpt-6.2-sol` | 1M+ | Closed |
 
-## Local Models (ollama, fit on 48GB)
+## Local Models (llama.cpp llama-server)
 
-| Processor | Model | ollama ID | VRAM | Notes |
-|-----------|-------|-----------|------|-------|
-| **glm** | GLM-4.7-Flash | `glm-4.7-flash:q4_K_M` | ~19GB | Same as hosted, just local |
-| **deepseek-local** | DeepSeek-R1 70B | `deepseek-r1:70b` | ~40GB | Distilled (not V3.2) |
-| **qwen-local** | Qwen3 72B | `qwen3:72b` | ~45GB | Dense (not Max) |
-| **mistral-local** | Mixtral 8x7B | `mixtral:8x7b` | ~27GB | MoE 47B (not Large) |
-| **llama-local** | Llama 3.3 70B | `llama3.3:70b` | ~40GB | Llama 3.3 (not Llama 4) |
+| Processor | Model | llama.cpp model ID | Notes |
+|-----------|-------|--------------------|-------|
+| **deepseek-local** | DeepSeek V4.1 Flash | `deepseek-v4.1-flash` | Currently served on the home lab |
+| **glm** | GLM-4.7-Flash | `glm-4.7-flash` | |
+| **qwen-local** | Qwen3 72B | `qwen3-72b` | Dense |
+| **mistral-local** | Mixtral 8x7B | `mixtral-8x7b` | MoE 47B |
+| **llama-local** | Llama 3.3 70B | `llama-3.3-70b` | |
 
 ## Setup
 
@@ -70,23 +70,22 @@ python3 scripts/process_single_post_process.py transcript.md --processors grok,g
 
 ### Process Transcripts (Local Mode)
 ```bash
-# Run GLM locally via ollama (requires 2x RTX 3090)
-python3 scripts/process_single_post_process.py transcript.md --processors glm --mode local
-
-# Run large local models (70B+)
+# DeepSeek V4.1 Flash on the home-lab llama.cpp server
 python3 scripts/process_single_post_process.py transcript.md --processors deepseek-local --mode local
+
+# Other local models (must be loaded on the server)
+python3 scripts/process_single_post_process.py transcript.md --processors glm --mode local
 python3 scripts/process_single_post_process.py transcript.md --processors qwen-local --mode local
 python3 scripts/process_single_post_process.py transcript.md --processors llama-local --mode local
 python3 scripts/process_single_post_process.py transcript.md --processors mistral-local --mode local
 
 # Multiple local models (run sequentially)
-python3 scripts/process_single_post_process.py transcript.md --processors glm,deepseek-local,llama-local --mode local
+python3 scripts/process_single_post_process.py transcript.md --processors deepseek-local,llama-local --mode local
 ```
 
 **Note**: Local mode requires:
-- 2x NVIDIA RTX 3090 GPUs (48GB total VRAM)
-- ollama installed and running (`ollama serve`)
-- Models pulled (see Local Model Setup below)
+- A llama.cpp `llama-server` reachable at `LOCAL_BASE_URL` (default: home-lab endpoint)
+- The requested model loaded on that server (see Local Model Setup below)
 
 ## Model Details
 
@@ -157,30 +156,27 @@ All 5 hosted models have sufficient context for typical transcripts.
 
 ## Local Mode (--mode local)
 
-Run models locally via ollama instead of OpenRouter API.
+Run models on a local **llama.cpp server** (`llama-server`) instead of a hosted API. The pipeline talks to its OpenAI-compatible endpoint, so any GGUF model the server has loaded works.
 
-### Hardware Requirements
-- **Required**: 2x NVIDIA RTX 3090 (48GB total VRAM)
-- **Hard fail**: Script exits if hardware not detected
+### Requirements
+- A reachable llama-server (OpenAI-compatible API)
+- Set `LOCAL_BASE_URL` if not using the default home-lab endpoint (`http://100.103.20.81:8080/v1`)
+- The requested model must be loaded on that server
 
 ### Local Model Setup
 ```bash
-# Install ollama
-curl -fsSL https://ollama.ai/install.sh | sh
+# On the GPU host: build llama.cpp and start the server with your GGUF loaded
+llama-server -m deepseek-v4.1-flash-Q4_K_M.gguf --host 0.0.0.0 --port 8080 \
+  -ngl 99 -c 131072
 
-# Start ollama server
-ollama serve
-
-# Pull the models you want to use
-ollama pull glm-4.7-flash:q4_K_M     # GLM-4.7-Flash (~19GB)
-ollama pull deepseek-r1:70b           # DeepSeek-R1 70B (~40GB)
-ollama pull qwen3:72b                 # Qwen3 72B (~45GB)
-ollama pull mixtral:8x7b              # Mixtral 8x7B (~27GB)
-ollama pull llama3.3:70b              # Llama 3.3 70B (~40GB)
-
-# Test local mode
-python3 scripts/process_single_post_process.py transcript.md --processors glm --mode local
+# Test local mode (from the transcripts-tools directory)
 python3 scripts/process_single_post_process.py transcript.md --processors deepseek-local --mode local
+
+# Or point at any other llama-server
+LOCAL_BASE_URL=http://camel:8080/v1 python3 scripts/process_single_post_process.py \
+  transcript.md --processors deepseek-local --mode local
 ```
+
+Output-token cap via `LOCAL_MAX_OUTPUT_TOKENS` (default 65536).
 
 *Document last updated: November 2026*

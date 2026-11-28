@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """
 Test connectivity and model access for all supported AI providers.
-Anthropic backs Opus directly, OpenRouter backs Gemini/Grok/Qwen, GPT uses the
-direct OpenAI API, and local mode uses ollama on dual RTX 3090s.
+Anthropic backs Opus/Sonnet directly, Google backs Gemini directly, OpenRouter
+backs Grok/Qwen/DeepSeek, GPT uses the direct OpenAI API, and local mode uses
+a llama.cpp llama-server (OpenAI-compatible) on the home-lab rig.
 """
 
 import os
@@ -52,13 +53,15 @@ DIRECT_API_MODELS = {
     },
 }
 
-# Local model mapping (models that fit on 48GB dual 3090s)
+# Local model mapping (llama.cpp llama-server, home-lab rig)
+LOCAL_BASE_URL = os.environ.get('LOCAL_BASE_URL', 'http://100.103.20.81:8080/v1')
+
 LOCAL_MODELS = {
-    'glm': ('glm-4.7-flash:q4_K_M', 'GLM-4.7-Flash'),
-    'deepseek-local': ('deepseek-r1:70b', 'DeepSeek-R1 70B'),
-    'qwen-local': ('qwen3:72b', 'Qwen3 72B'),
-    'mistral-local': ('mixtral:8x7b', 'Mixtral 8x7B'),
-    'llama-local': ('llama3.3:70b', 'Llama 3.3 70B'),
+    'deepseek-local': ('deepseek-v4.1-flash', 'DeepSeek V4.1 Flash'),
+    'glm': ('glm-4.7-flash', 'GLM-4.7-Flash'),
+    'qwen-local': ('qwen3-72b', 'Qwen3 72B'),
+    'mistral-local': ('mixtral-8x7b', 'Mixtral 8x7B'),
+    'llama-local': ('llama-3.3-70b', 'Llama 3.3 70B'),
 }
 
 
@@ -306,7 +309,7 @@ def test_direct_apis():
 
 
 def test_gpu_setup():
-    """Test GPU setup for local mode (dual RTX 3090 required)."""
+    """Test GPU setup for the home-lab rig (dual RTX 3090)."""
     print("\n" + "="*60)
     print("Testing GPU SETUP (local mode requirements)")
     print("="*60)
@@ -347,57 +350,35 @@ def test_gpu_setup():
         return "insufficient"
 
 
-def test_ollama():
-    """Test ollama installation and connectivity."""
+def test_llama_server():
+    """Test llama.cpp llama-server connectivity and model availability."""
+    import urllib.request
+    import urllib.error
+
     print("\n" + "="*60)
-    print("Testing OLLAMA (local inference)")
+    print(f"Testing LLAMA.CPP SERVER ({LOCAL_BASE_URL})")
     print("="*60)
 
-    # Check if ollama binary exists
-    if not shutil.which('ollama'):
-        print("❌ ollama not installed")
-        print("   Install from: https://ollama.ai")
-        return False
-
-    # Check if ollama server is running
     try:
-        result = subprocess.run(
-            ['ollama', 'list'],
-            capture_output=True,
-            text=True,
-            timeout=5
-        )
-        if result.returncode != 0:
-            print("⚠️  ollama installed but server not running")
-            print("   Start with: ollama serve")
-            return "not_running"
-    except subprocess.TimeoutExpired:
-        print("⚠️  ollama server not responding")
-        return "not_running"
+        req = urllib.request.Request(LOCAL_BASE_URL.rstrip('/') + "/models", method="GET")
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            import json as _json
+            served = [m.get("id") for m in _json.load(resp).get("data", [])]
     except Exception as e:
-        print(f"❌ Error checking ollama: {e}")
+        print(f"❌ llama.cpp server not reachable: {e}")
+        print("   Start llama-server, or point LOCAL_BASE_URL at the right host.")
         return False
 
-    print("✅ ollama is installed and running")
+    print("✅ llama.cpp server is reachable")
+    if served:
+        print(f"   Served models: {', '.join(served)}")
 
-    # Check for local models
-    print("\n   Checking local models:")
+    print("\n   Checking configured local models:")
     for processor, (model_name, display_name) in LOCAL_MODELS.items():
-        # Check if model is pulled
-        try:
-            result = subprocess.run(
-                ['ollama', 'show', model_name.split(':')[0]],
-                capture_output=True,
-                text=True,
-                timeout=5
-            )
-            if result.returncode == 0:
-                print(f"   ✅ {processor}: {model_name} (available)")
-            else:
-                print(f"   ⚠️  {processor}: {model_name} (not pulled)")
-                print(f"      Pull with: ollama pull {model_name}")
-        except Exception:
-            print(f"   ⚠️  {processor}: {model_name} (not checked)")
+        if model_name in served:
+            print(f"   ✅ {processor}: {model_name} (available)")
+        else:
+            print(f"   ⚠️  {processor}: {model_name} (not loaded on this server)")
 
     return True
 
@@ -492,18 +473,18 @@ def main():
     print("AI Provider Connectivity Test")
     print("="*60)
     print("Hosted: direct Anthropic (opus, sonnet) + direct Google (gemini) + OpenRouter (grok, qwen, deepseek) + direct OpenAI (gpt)")
-    print("Local:  5 models via ollama (requires 2x RTX 3090 / 48GB)")
+    print(f"Local:  llama.cpp server at {LOCAL_BASE_URL}")
     print("        glm, deepseek-local, qwen-local, mistral-local, llama-local")
     print("="*60)
 
     results = {}
 
-    # Test local mode support (GPU + ollama)
+    # Test local mode support (llama.cpp server)
     print("\n" + "="*60)
     print("LOCAL MODE SUPPORT")
     print("="*60)
     results['gpu-setup'] = test_gpu_setup()
-    results['ollama'] = test_ollama()
+    results['llama-server'] = test_llama_server()
 
     # Test local transcription services
     print("\n" + "="*60)
