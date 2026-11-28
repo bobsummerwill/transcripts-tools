@@ -88,11 +88,32 @@ fi
 if command -v pacman &>/dev/null; then
     if [ "$NEEDS_PROPRIETARY" = true ]; then
         echo "Arch: installing PROPRIETARY kernel modules (pre-Turing GPU detected)."
+        echo "      Prebuilt 'nvidia' only matches the stock 'linux' kernel; on a custom"
+        echo "      kernel use 'nvidia-dkms' instead."
         pacman -S --noconfirm --needed nvidia nvidia-utils
     else
         echo "Arch: installing OPEN kernel modules (default for Turing+ per NVIDIA R560+)."
         echo "      Pre-Turing (Maxwell/Pascal/Volta) GPUs must use 'nvidia' (proprietary) instead."
-        pacman -S --noconfirm --needed nvidia-open nvidia-utils
+        # Kernel-aware package choice:
+        #  - Omarchy ships prebuilt open modules matched to its kernel flavors
+        #    (linux-omarchy / -eevdf / -muqss). Plain 'nvidia-open' only matches
+        #    the stock Arch 'linux' kernel.
+        #  - Other custom kernels need the DKMS variant.
+        KERNEL_PKG=""
+        for k in linux-omarchy linux-omarchy-eevdf linux-omarchy-muqss; do
+            if pacman -Q "$k" &>/dev/null; then KERNEL_PKG="$k"; break; fi
+        done
+
+        if [ -n "$KERNEL_PKG" ]; then
+            MODULE_PKG="${KERNEL_PKG}-nvidia-open"
+            echo "Omarchy kernel detected ($KERNEL_PKG): installing matched prebuilt open modules."
+            pacman -S --noconfirm --needed "$MODULE_PKG" nvidia-utils
+        elif [[ "$CURRENT_KERNEL" != *arch* ]] && ! pacman -Q linux &>/dev/null; then
+            echo "Custom kernel detected ($CURRENT_KERNEL): installing DKMS open modules."
+            pacman -S --noconfirm --needed nvidia-open-dkms nvidia-utils
+        else
+            pacman -S --noconfirm --needed nvidia-open nvidia-utils
+        fi
     fi
 elif command -v dnf &>/dev/null; then
     echo "Fedora: installing akmod-nvidia (builds the open flavor on Turing+ by default)."
@@ -139,12 +160,19 @@ step=$((step + 1))
 echo -e "${YELLOW}[${step}/${TOTAL_STEPS}] Installing CUDA runtime libraries...${NC}"
 
 if command -v pacman &>/dev/null; then
-    # CUDA 12 runtime libs for CTranslate2/faster-whisper (links libcublas.so.12).
-    # PyTorch cu130 wheels bundle their own CUDA; these system libs serve
-    # out-of-venv tools like CTranslate2.
-    echo "Arch: installing CUDA 12 runtime libraries (CTranslate2 links CUDA 12)."
-    pacman -S --noconfirm --needed cuda-12-1 cuda-12-3 cuda-12-5 2>/dev/null \
-      || echo -e "${YELLOW}⚠ CUDA 12 packages not found in repos; the venv's bundled pip CUDA (nvidia-cublas-cu12 etc.) may suffice for WhisperX.${NC}"
+    # CTranslate2/faster-whisper links CUDA 12 (libcublas.so.12 etc.).
+    # Arch official repos only carry the current major ('cuda', now 13.x), so
+    # the CUDA 12 libs come from the venv's pip packages (nvidia-cublas-cu12
+    # and friends, pulled in by the cu12x/cu130 torch wheels). The pipeline's
+    # ensure_nvidia_lib_path() discovers and preloads those pip lib dirs, so
+    # no system CUDA 12 install is needed on Arch.
+    echo "Arch: CUDA 12 runtime comes via the venv's pip nvidia-*-cu12 packages"
+    echo "      (preloaded by scripts/common.py:ensure_nvidia_lib_path)."
+    echo "      Optionally install the current toolkit for other tooling:"
+    echo "      sudo pacman -S cuda  # (CUDA 13.x; not required by this pipeline)"
+    if ! pacman -Q nvidia-utils &>/dev/null; then
+        echo -e "${YELLOW}⚠ nvidia-utils not installed yet — run the kernel-module step first.${NC}"
+    fi
 elif command -v dnf &>/dev/null; then
     echo "Fedora: installing CUDA runtime via dnf."
     dnf install -y xorg-x11-drv-nvidia-cuda
