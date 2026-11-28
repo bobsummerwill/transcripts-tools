@@ -85,9 +85,7 @@ intermediates/
   <episode>/
     # Raw transcriber outputs
     <episode>_whisperx.md               # Markdown with timestamps
-    <episode>_whisperx_words.json       # Word-level timing data
     <episode>_assemblyai.md
-    <episode>_assemblyai_words.json
 
 outputs/
   <episode>/

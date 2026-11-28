@@ -88,9 +88,7 @@ Accept these before first use:
 
 Shell scripts auto-detect the correct venv (priority: nvidia > amd > intel > cpu):
 ```bash
-./scripts/process_video.sh video.mp4      # Auto-selects venv
 ./scripts/process_all.sh                  # Auto-selects venv
-./scripts/process_all_videos.sh           # Auto-selects venv
 ```
 
 ## torchcodec Workaround

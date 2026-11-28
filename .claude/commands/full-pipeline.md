@@ -94,12 +94,3 @@ outputs/
 | 30 min | ~6 min | ~2 min | ~30 sec |
 | 60 min | ~12 min | ~3 min | ~45 sec |
 | 90 min | ~18 min | ~4 min | ~60 sec |
-
-## Two Independent Pipelines
-
-This project has two pipelines that don't interfere with each other:
-
-| Pipeline | Output Pattern | Use Case |
-|----------|----------------|----------|
-| **1. Original (this)** | `{episode}_{transcriber}_{processor}.md` | Quick single-model output |
-| **2. Video Caption** | `{episode}_{transcriber}.srt/.ass` | Burned-in subtitles |
