@@ -1,0 +1,220 @@
+# Audio Transcription Project .gitignore
+
+# ============================================================================
+# Python
+# ============================================================================
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# C extensions
+*.so
+
+# Distribution / packaging
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+pip-wheel-metadata/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# PyInstaller
+*.manifest
+*.spec
+
+# Unit test / coverage reports
+htmlcov/
+.tox/
+.nox/
+.coverage
+.coverage.*
+.cache
+nosetests.xml
+coverage.xml
+*.cover
+*.py,cover
+.hypothesis/
+.pytest_cache/
+
+# Virtual environments (created by install_packages_and_venv.sh)
+venv
+venv-nvidia/
+venv-amd/
+venv-intel/
+venv-cpu/
+
+# Jupyter Notebook
+.ipynb_checkpoints
+
+# pyenv
+.python-version
+
+# Celery
+celerybeat-schedule
+celerybeat.pid
+
+# SageMath parsed files
+*.sage.py
+
+# Spyder project settings
+.spyderproject
+.spyproject
+
+# Rope project settings
+.ropeproject
+
+# mypy
+.mypy_cache/
+.dmypy.json
+dmypy.json
+
+# Pyre type checker
+.pyre/
+
+# ============================================================================
+# Audio Files (if tracking source files separately)
+# ============================================================================
+# Uncomment if you want to exclude audio files from git
+*.mp3
+# *.wav
+# *.m4a
+# *.flac
+# *.ogg
+# *.aac
+
+# ============================================================================
+# Video Files (if tracking source files separately)
+# ============================================================================
+*.mp4
+*.mov
+
+# ============================================================================
+# ML Models & Caches
+# ============================================================================
+# HuggingFace model cache
+.cache/
+*.pt
+*.pth
+*.bin
+*.safetensors
+
+# WhisperX/Whisper models (if downloaded locally)
+models/
+
+# ============================================================================
+# Environment Variables & Secrets
+# ============================================================================
+.env
+.env.local
+.env.*.local
+setup_env.sh
+
+# API keys and tokens
+*.key
+secrets.txt
+
+# ============================================================================
+# Operating System
+# ============================================================================
+# macOS
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+.AppleDouble
+.LSOverride
+
+# Windows
+Thumbs.db
+Thumbs.db:encryptable
+ehthumbs.db
+ehthumbs_vista.db
+*.stackdump
+[Dd]esktop.ini
+$RECYCLE.BIN/
+
+# Linux
+*~
+.fuse_hidden*
+.directory
+.Trash-*
+.nfs*
+
+# ============================================================================
+# IDEs & Editors
+# ============================================================================
+# VSCode
+.vscode/
+*.code-workspace
+
+# PyCharm
+.idea/
+*.iml
+*.iws
+*.ipr
+
+# Sublime Text
+*.sublime-project
+*.sublime-workspace
+
+# Vim
+*.swp
+*.swo
+*.swn
+.*.sw[a-p]
+*~
+.netrwhist
+
+# Emacs
+*~
+\#*\#
+.\#*
+.projectile
+
+# ============================================================================
+# Logs & Temporary Files
+# ============================================================================
+*.log
+*.tmp
+*.temp
+*.bak
+*.backup
+
+# Process IDs
+*.pid
+*.seed
+*.pid.lock
+
+# ============================================================================
+# Other
+# ============================================================================
+# Compressed files (if accidentally created)
+*.zip
+*.tar.gz
+*.rar
+
+# Database files
+*.db
+*.sqlite
+*.sqlite3
+
+# Local environment
+.venv/
+.codex
+Klaus/
+*.part
