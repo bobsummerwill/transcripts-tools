@@ -103,6 +103,6 @@ The install script applies a workaround for pyannote-audio's torchcodec dependen
 2. **Solution**: Patches `pyannote.audio/core/io.py` to use soundfile as fallback
 3. **Result**: torchcodec is uninstalled; audio decoding uses soundfile instead
 
-See [strato-transcripts#44](https://github.com/strato-net/strato-transcripts/issues/44) for details.
+The install script applies this workaround automatically (see WORKAROUNDS.md).
 
 Upstream issue: [torchcodec#995](https://github.com/meta-pytorch/torchcodec/issues/995)

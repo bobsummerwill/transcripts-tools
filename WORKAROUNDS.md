@@ -1,6 +1,6 @@
 # Compatibility Workarounds Documentation
 
-This document details all compatibility workarounds currently in place for the strato-transcripts pipeline, explaining why they're necessary, what upstream changes are needed to remove them, and estimated timelines.
+This document details all compatibility workarounds currently in place for the transcripts-tools pipeline, explaining why they're necessary, what upstream changes are needed to remove them, and estimated timelines.
 
 **Last Updated**: April 15, 2026
 **Validated Against**: torch 2.9.1+cu130, torchaudio 2.9.1+cu130, speechbrain 1.1.0, lightning 2.6.0/2.6.1, pyannote.audio 4.0.1/4.0.4, whisperx 3.8.5
@@ -10,7 +10,7 @@ This document details all compatibility workarounds currently in place for the s
 
 ## Overview
 
-The strato-transcripts pipeline currently requires three active compatibility workarounds to bridge version incompatibilities between:
+The transcripts-tools pipeline currently requires three active compatibility workarounds to bridge version incompatibilities between:
 - WhisperX 3.7.x-3.8.x (transcription service)
 - pyannote.audio 4.0.1+ (speaker diarization)
 - SpeechBrain 1.1.0 (audio processing, now fixed for torchaudio 2.9)
@@ -75,7 +75,7 @@ pip index versions whisperx
 ### Upstream Issues & Pull Requests
 
 **Our Contribution:**
-- **Issue [#1322](https://github.com/m-bain/whisperx/issues/1322)** - Deprecated `use_auth_token` breaks compatibility with pyannote.audio 4.x (logged by strato-transcripts, January 2026)
+- **Issue [#1322](https://github.com/m-bain/whisperx/issues/1322)** - Deprecated `use_auth_token` breaks compatibility with pyannote.audio 4.x (logged January 2026)
 - **Pull Request [#1323](https://github.com/m-bain/whisperx/pull/1323)** - Fix `use_auth_token` → `token` migration (submitted by @bobsummerwill, January 2026) ✅
   - Fork: https://github.com/bobsummerwill/whisperX
   - Branch: `fix/use-auth-token-deprecation`
@@ -305,7 +305,7 @@ pip show pyannote.audio
 - **[pyannote.audio #1952](https://github.com/pyannote/pyannote-audio/issues/1952)** - AttributeError with torch 2.9.1 (torchaudio.AudioMetaData missing)
 
 **Our Contribution:**
-- **Issue [#1976](https://github.com/pyannote/pyannote-audio/issues/1976)** - Exact torch==2.8.0 pin breaks compatibility with newer hardware and ecosystem (logged by strato-transcripts, January 2026)
+- **Issue [#1976](https://github.com/pyannote/pyannote-audio/issues/1976)** - Exact torch==2.8.0 pin breaks compatibility with newer hardware and ecosystem (logged January 2026)
   - Requests relaxing exact pins to version ranges to support Blackwell GPUs and security updates
   - Proposes `torch>=2.8.0,<3.0` instead of `torch==2.8.0`
 - **Pull Request [#1977](https://github.com/pyannote/pyannote-audio/pull/1977)** - Relax torch/torchaudio/torchcodec version pins to ranges (submitted by @bobsummerwill, January 2026) ✅
@@ -406,7 +406,7 @@ pip install --dry-run "pyannote.audio>=4.0.2"
 **Set calendar reminder**:
 ```bash
 # Add to crontab or calendar:
-# Every 3 months: Review strato-transcripts workarounds
+# Every 3 months: Review transcripts-tools workarounds
 ```
 
 ---

@@ -82,8 +82,8 @@ def test_openrouter_model(api_key, processor_name, model_id, display_name):
             messages=[{"role": "user", "content": "Say 'hello' in one word"}],
             max_tokens=20,
             extra_headers={
-                "HTTP-Referer": "https://github.com/strato-net/strato-transcripts",
-                "X-Title": "Strato Transcripts Test"
+                "HTTP-Referer": "https://github.com/bobsummerwill/transcripts-tools",
+                "X-Title": "transcripts-tools Test"
             }
         )
 
@@ -256,8 +256,8 @@ def test_openrouter():
             messages=[{"role": "user", "content": "Say 'connected' in one word"}],
             max_tokens=10,
             extra_headers={
-                "HTTP-Referer": "https://github.com/strato-net/strato-transcripts",
-                "X-Title": "Strato Transcripts Test"
+                "HTTP-Referer": "https://github.com/bobsummerwill/transcripts-tools",
+                "X-Title": "transcripts-tools Test"
             }
         )
 
