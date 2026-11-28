@@ -193,7 +193,7 @@ show_mode_info() {
         intel)
             echo -e "${BLUE}Mode: Intel (XPU)${NC}"
             echo "Will create: venv-intel"
-            echo "PyTorch: 2.5.1 + IPEX 2.5.10+xpu"
+            echo "PyTorch: 2.9.1+xpu (stock XPU build; IPEX is EOL)"
             if [ -f /usr/lib/x86_64-linux-gnu/libze_loader.so.1 ]; then
                 echo -e "${GREEN}✓ Level Zero available${NC}"
             else
@@ -361,14 +361,16 @@ CUDA_HOOK_EOF
         echo -e "${GREEN}✓ PyTorch 2.6.0+rocm6.2 installed${NC}"
         ;;
     intel)
-        echo "Installing PyTorch 2.5.1 with Intel XPU support (IPEX)"
-        pip install --force-reinstall \
-            torch==2.5.1 \
-            torchvision \
-            torchaudio \
-            intel-extension-for-pytorch==2.5.10+xpu \
-            --extra-index-url https://pytorch-extension.intel.com/release-whl/stable/xpu/us/
-        echo -e "${GREEN}✓ PyTorch 2.5.1 + IPEX 2.5.10+xpu installed${NC}"
+        # XPU is a first-class torch device; IPEX is EOL (last release 2.8.10+xpu
+        # against torch 2.8.0, retired March 2026) so we do not install it at all.
+        # Same torch version as the nvidia/cpu venvs, so pyannote/whisperx see a
+        # consistent ABI — and it covers Panther Lake (Xe3) on the Intel boxes.
+        echo "Installing PyTorch 2.9.1 (stock XPU build)"
+        pip install --force-reinstall --index-url https://download.pytorch.org/whl/xpu \
+            torch==2.9.1 \
+            torchvision==0.24.1 \
+            torchaudio==2.9.1
+        echo -e "${GREEN}✓ PyTorch 2.9.1+xpu installed${NC}"
         ;;
     cpu)
         if [ "$OS_TYPE" = "macos" ]; then
@@ -415,13 +417,13 @@ case $CURRENT_MODE in
         fi
         ;;
     intel)
-        python3 -c "import torch; import intel_extension_for_pytorch as ipex; print(f'PyTorch: {torch.__version__}'); print(f'IPEX: {ipex.__version__}'); print(f'XPU available: {torch.xpu.is_available()}')" 2>/dev/null || \
-        python3 -c "import torch; print(f'PyTorch: {torch.__version__}'); print('IPEX import failed')"
-        if python3 -c "import torch; import intel_extension_for_pytorch; exit(0 if torch.xpu.is_available() else 1)" 2>/dev/null; then
-            python3 -c "import torch; import intel_extension_for_pytorch; x = torch.randn(100,100, device='xpu'); print('✓ XPU test passed:', x.sum().item())"
+        python3 -c "import torch; print(f'PyTorch: {torch.__version__}'); print(f'XPU available: {torch.xpu.is_available()}')"
+        if python3 -c "import torch; exit(0 if torch.xpu.is_available() else 1)" 2>/dev/null; then
+            python3 -c "import torch; x = torch.randn(100,100, device='xpu'); print('✓ XPU test passed:', x.sum().item())"
+            python3 -c "import torch; p = torch.xpu.get_device_properties(0); print(f'✓ Device: {p.name} ({p.total_memory/1024**3:.1f} GB)')"
             echo -e "${GREEN}✓ PyTorch verified - Intel XPU ready${NC}"
         else
-            echo -e "${YELLOW}⚠ Intel XPU not available${NC}"
+            echo -e "${YELLOW}⚠ Intel XPU not available (check install_intel_drivers.sh / render group)${NC}"
         fi
         ;;
     cpu)

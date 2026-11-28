@@ -85,7 +85,7 @@ Accept these before first use:
 |------|---------|---------|----------|
 | venv-nvidia/ | CUDA | 2.9.1+cu130 | NVIDIA discrete/eGPU |
 | venv-amd/ | ROCm | 2.6.0+rocm6.2 | AMD discrete/eGPU |
-| venv-intel/ | XPU | 2.5.1+IPEX | Intel integrated/Arc |
+| venv-intel/ | XPU | 2.9.1+xpu | Intel integrated/Arc |
 | venv-cpu/ | CPU | 2.9.1 | Fallback |
 
 ## Auto-Detection

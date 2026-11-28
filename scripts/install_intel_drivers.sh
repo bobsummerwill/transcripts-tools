@@ -11,7 +11,8 @@
 # Never install out-of-band kernel modules.
 #
 # Userspace: out-of-band intel-compute-runtime (OpenCL) + Level Zero loader.
-# PyTorch XPU support goes through intel-extension-for-pytorch (IPEX).
+# PyTorch XPU support is native in torch (the +xpu wheels); IPEX is EOL
+# (retired March 2026) and is no longer installed.
 #
 # Per-distro userspace paths:
 #   Arch/Omarchy:  sudo pacman -S intel-compute-runtime level-zero-loader
@@ -97,7 +98,7 @@ echo -e "${BLUE}Installing Intel compute userspace (OpenCL + Level Zero)...${NC}
 if command -v pacman &>/dev/null; then
     echo "Arch: pacman -S --needed intel-compute-runtime level-zero-loader"
     # Arch splits Level Zero into -loader (runtime) and -headers (dev). The
-    # userspace needs the loader; IPEX builds also want the headers.
+    # userspace needs the loader; the headers support compiling against XPU.
     pacman -S --noconfirm --needed intel-compute-runtime level-zero-loader level-zero-headers
 elif command -v apt &>/dev/null; then
     # Ubuntu path (noble)
