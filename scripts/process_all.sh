@@ -89,7 +89,7 @@ detect_and_activate_venv() {
         fi
     done
 
-    echo -e "${RED}Error: No virtual environment found. Run install_packages_and_venv.sh first.${NC}"
+    echo -e "${RED}Error: No virtual environment found. Run install_venv.sh first.${NC}"
     echo "Expected one of: ${venvs[*]}"
     exit 1
 }

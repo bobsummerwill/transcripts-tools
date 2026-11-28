@@ -296,6 +296,15 @@ def main():
             skipped += 1
             print()
             continue
+
+        # Skip transcribers whose output already exists (unless --force)
+        expected_path = Path(args.output_dir) / audio_path.stem / f"{audio_path.stem}_{transcriber}.md"
+        if expected_path.exists() and not args.force:
+            print(skip(f"{transcriber}: output already exists ({expected_path}); use --force to reprocess"))
+            results.append((transcriber, expected_path, 'skipped'))
+            skipped += 1
+            print()
+            continue
         
         try:
             if transcriber == 'whisperx':
@@ -418,6 +427,7 @@ def transcribe_whisperx(audio_path, output_dir, force_cpu=False):
         device = "cuda" if torch.cuda.is_available() else "cpu"
     
     model_name = "large-v3"
+    language = os.environ.get("WHISPERX_LANGUAGE") or None  # None = auto-detect
     compute_type = "float16" if device == "cuda" else "int8"
     batch_size = 32 if device == "cuda" else 8  # Optimized for 12GB+ GPUs like RTX 5070
     
@@ -438,12 +448,12 @@ def transcribe_whisperx(audio_path, output_dir, force_cpu=False):
 
     try:
         print("  → Loading model...")
-        model = whisperx.load_model(model_name, device, compute_type=compute_type, language="en")
+        model = whisperx.load_model(model_name, device, compute_type=compute_type, language=language)
         print("  → Model loaded successfully")
         print("  → Loading audio...")
         audio = whisperx.load_audio(audio_path)
         print("  → Audio loaded successfully")
-        result = model.transcribe(audio, batch_size=batch_size, language='en')
+        result = model.transcribe(audio, batch_size=batch_size, language=language)
         
         # NOTE: We skip whisperx.align() entirely. Alignment drops most segments
         # on some audio files and produces hallucinated filler text ("you", "Thank you").
@@ -467,10 +477,10 @@ def transcribe_whisperx(audio_path, output_dir, force_cpu=False):
             # Retry with smaller batch size
             try:
                 print("  → Loading model (retry with batch_size=4)...")
-                model = whisperx.load_model(model_name, device, compute_type=compute_type, language="en")
+                model = whisperx.load_model(model_name, device, compute_type=compute_type, language=language)
                 if audio is None:
                     audio = whisperx.load_audio(audio_path)
-                result = model.transcribe(audio, batch_size=4, language='en')
+                result = model.transcribe(audio, batch_size=4, language=language)
                 # Skip alignment (see note above)
             except RuntimeError as e2:
                 print(f"  ⚠ Still OOM with batch_size=4, retrying with batch_size=1...")
@@ -487,10 +497,10 @@ def transcribe_whisperx(audio_path, output_dir, force_cpu=False):
                 
                 # Final retry with batch_size=1
                 print("  → Loading model (final retry with batch_size=1)...")
-                model = whisperx.load_model(model_name, device, compute_type=compute_type, language="en")
+                model = whisperx.load_model(model_name, device, compute_type=compute_type, language=language)
                 if audio is None:
                     audio = whisperx.load_audio(audio_path)
-                result = model.transcribe(audio, batch_size=1, language='en')
+                result = model.transcribe(audio, batch_size=1, language=language)
                 # Skip alignment (see note above)
         else:
             raise
@@ -502,12 +512,12 @@ def transcribe_whisperx(audio_path, output_dir, force_cpu=False):
     # Step 2: Diarize
     print("  → Diarizing...")
     
-    # Convert MP3 to WAV if needed
+    # Convert compressed audio to 16kHz mono WAV for pyannote if needed
     audio_path_obj = Path(audio_path)
     temp_wav = None
     diarize_path = audio_path
     
-    if audio_path_obj.suffix.lower() == '.mp3':
+    if audio_path_obj.suffix.lower() in {'.mp3', '.m4a', '.opus', '.flac', '.ogg', '.webm', '.aac'}:
         temp_wav = tempfile.NamedTemporaryFile(suffix='.wav', delete=False)
         temp_wav.close()
         

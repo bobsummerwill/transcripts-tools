@@ -6,7 +6,11 @@ Transcription with speaker diarization plus AI post-processing for technical ter
 
 ```bash
 # 1. Setup environment (one time)
-./scripts/install_packages_and_venv.sh --nvidia   # or --amd, --intel, --cpu
+# 1. System packages (sudo, one time)
+./scripts/install_packages.sh
+
+# 2. Python venvs (no sudo)
+./scripts/install_venv.sh --nvidia   # or --amd, --intel, --cpu
 cp setup_env.sh.example setup_env.sh
 nano setup_env.sh  # Add API keys
 
@@ -116,19 +120,19 @@ outputs/
 
 ```bash
 # For NVIDIA GPU
-./scripts/install_packages_and_venv.sh --nvidia
+./scripts/install_venv.sh --nvidia
 
 # For AMD GPU (ROCm)
-./scripts/install_packages_and_venv.sh --amd
+./scripts/install_venv.sh --amd
 
 # For Intel GPU (Arc/XPU)
-./scripts/install_packages_and_venv.sh --intel
+./scripts/install_venv.sh --intel
 
 # CPU-only fallback
-./scripts/install_packages_and_venv.sh --cpu
+./scripts/install_venv.sh --cpu
 
 # Create all venvs (for eGPU workflows)
-./scripts/install_packages_and_venv.sh --all
+./scripts/install_venv.sh --all
 ```
 
 ### 2. Configure API Keys
@@ -155,7 +159,7 @@ export REPLICATE_API_TOKEN="..."      # Optional: Cloud WhisperX
 
 ## Package Versions
 
-Key dependencies managed by `install_packages_and_venv.sh`:
+Key dependencies managed by `install_venv.sh` (system prerequisites via `install_packages.sh`):
 
 | Package | Version | Notes |
 |---------|---------|-------|

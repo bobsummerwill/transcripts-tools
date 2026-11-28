@@ -23,8 +23,7 @@ if [ $# -eq 0 ]; then
   echo "                              (opus, gemini, grok, qwen, gpt)"
     echo ""
     echo "Optional:"
-    echo "  --batch-size <n>            Batch size for WhisperX (default: 16 GPU, 8 CPU)"
-    echo "  --force-cpu                 Force CPU mode for WhisperX (fixes torchvision issues)"
+    echo "  --force-cpu                 Force CPU mode for WhisperX (slower)"
     echo ""
     echo "Examples:"
     echo "  $0 interview.mp3 --transcribers assemblyai --processors opus,gemini"
@@ -39,7 +38,6 @@ shift
 # Parse arguments
 TRANSCRIBERS=""
 PROCESSORS=""
-BATCH_SIZE=""
 FORCE_CPU=""
 
 while [[ $# -gt 0 ]]; do
@@ -50,10 +48,6 @@ while [[ $# -gt 0 ]]; do
             ;;
         --processors)
             PROCESSORS="$2"
-            shift 2
-            ;;
-        --batch-size)
-            BATCH_SIZE="$2"
             shift 2
             ;;
         --force-cpu)
@@ -108,15 +102,12 @@ echo "========================================================================"
 
 PHASE1_START=$(date +%s)
 
-TRANSCRIBE_CMD="python3 scripts/process_single_transcribe_and_diarize.py \"$AUDIO_FILE\" --transcribers \"$TRANSCRIBERS\""
-if [ -n "$BATCH_SIZE" ]; then
-    TRANSCRIBE_CMD="$TRANSCRIBE_CMD --batch-size $BATCH_SIZE"
-fi
+TRANSCRIBE_ARGS=()
 if [ -n "$FORCE_CPU" ]; then
-    TRANSCRIBE_CMD="$TRANSCRIBE_CMD $FORCE_CPU"
+    TRANSCRIBE_ARGS+=("$FORCE_CPU")
 fi
 
-if ! eval $TRANSCRIBE_CMD; then
+if ! python3 scripts/process_single_transcribe_and_diarize.py "$AUDIO_FILE" --transcribers "$TRANSCRIBERS" "${TRANSCRIBE_ARGS[@]}"; then
     echo "✗ Transcription phase failed"
     exit 1
 fi

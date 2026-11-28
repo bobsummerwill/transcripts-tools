@@ -33,7 +33,7 @@ TypeError: got an unexpected keyword argument 'use_auth_token'
 
 ### Our Solution
 
-**Location**: `scripts/install_packages_and_venv.sh` (Step 8)
+**Location**: `scripts/install_venv.sh` (Step 5)
 
 ```bash
 # Patch WhisperX to use new token parameter
@@ -249,7 +249,7 @@ RTX 5070 Blackwell requires: torch>=2.9.0    (Blackwell support added in 2.9)
 
 ### Our Solution
 
-**Location**: `requirements.txt` and `scripts/install_packages_and_venv.sh` (Step 9)
+**Location**: `requirements.txt` and `scripts/install_venv.sh` (Step 6)
 
 ```bash
 # Pin to last version before hard torch pin

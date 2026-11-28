@@ -28,12 +28,12 @@ When the user invokes this command:
 
 3. **Run combined pipeline**:
    ```bash
-   ./scripts/process_single.sh <audio_file> --transcribers <transcribers> --processors <processors> [--force]
+   ./scripts/process_single.sh <audio_file> --transcribers <transcribers> --processors <processors> [--force-cpu]
    ```
 
    Or run steps separately:
    ```bash
-   # Step 1: Transcribe
+   # Step 1: Transcribe (skips transcribers whose output already exists; --force to reprocess)
    python3 scripts/process_single_transcribe_and_diarize.py <audio_file> --transcribers <transcribers>
 
    # Step 2: Post-process
@@ -54,7 +54,7 @@ When the user invokes this command:
 # Multiple transcribers and processors
 /full-pipeline episode001.mp3 --transcribers whisperx,assemblyai --processors opus,gemini
 
-# Force reprocess everything
+# Force reprocess (re-run transcription step with --force)
 /full-pipeline episode001.mp3 --force
 
 # All processors

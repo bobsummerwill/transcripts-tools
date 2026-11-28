@@ -23,7 +23,11 @@ When the user invokes this command:
 
 2. **Run installation script**:
    ```bash
-   ./scripts/install_packages_and_venv.sh --<gpu-type>
+   # 1. System packages (sudo, one time)
+./scripts/install_packages.sh
+
+# 2. Python venvs (no sudo)
+./scripts/install_venv.sh --<gpu-type>
    ```
 
 3. **Create environment file**:

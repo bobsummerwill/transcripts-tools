@@ -17,6 +17,44 @@ from common import (Colors, success, failure, skip, validate_api_key,
                     cleanup_gpu_memory)
 
 # ============================================================================
+# Retry Helper
+# ============================================================================
+
+def run_with_retries(fn, max_attempts=3, base_delay=5.0):
+    """Run fn() with exponential backoff on transient-looking failures.
+
+    Retries on connection errors, timeouts, rate limits (429) and 5xx server
+    errors; any other exception propagates immediately.
+
+    Returns:
+        Whatever fn() returns on success.
+    """
+    import re as _re
+
+    transient_patterns = _re.compile(
+        r"(rate.?limit|429|too many requests|timeout|timed out|"
+        r"connection (error|reset|refused)|temporarily unavailable|"
+        r"server (error|overloaded)|50[023]|overloaded)",
+        _re.IGNORECASE,
+    )
+
+    last_exc = None
+    for attempt in range(1, max_attempts + 1):
+        try:
+            return fn()
+        except Exception as e:
+            last_exc = e
+            msg = str(e)
+            is_transient = bool(transient_patterns.search(msg))
+            if not is_transient or attempt == max_attempts:
+                raise
+            delay = base_delay * (2 ** (attempt - 1))
+            print(f"      ⚠ Transient error (attempt {attempt}/{max_attempts}), retrying in {delay:.0f}s: {msg[:120]}")
+            time.sleep(delay)
+    raise last_exc
+
+
+# ============================================================================
 # Model Configuration: Hosted + Local (ollama)
 # ============================================================================
 # Hosted models use direct provider APIs where configured, plus OpenRouter for
@@ -138,7 +176,8 @@ def validate_dual_3090():
     """Validate dual RTX 3090 setup. Hard fail if not detected.
 
     Local mode requires exactly 2x RTX 3090 GPUs (48GB total VRAM)
-    for running GLM-4.7-Flash locally via ollama.
+    for running the configured local models via ollama. This is an
+    intentional hard requirement, not a general local-inference feature.
     """
     try:
         import torch
@@ -249,11 +288,14 @@ def save_processed_files(output_dir, basename, transcriber, processor, content, 
     # Clean up content (remove trailing whitespace)
     content_lines = [line.rstrip() for line in content.split('\n')]
     content_clean = '\n'.join(content_lines)
-    
-    # Save markdown version (preserve the AI's output format)
-    with open(md_path, 'w', encoding='utf-8') as f:
+
+    # Atomic write: write to a temp file in the same directory, then replace.
+    # A crash or failure mid-write can never destroy an existing good output.
+    tmp_path = md_path.with_suffix(md_path.suffix + '.tmp')
+    with open(tmp_path, 'w', encoding='utf-8') as f:
         f.write(content_clean)
-    
+    os.replace(tmp_path, md_path)
+
     return md_path
 
 
@@ -449,7 +491,7 @@ def process_with_local_model(transcript, processor):
             {"role": "user", "content": prompt}
         ],
         options={
-            "num_ctx": 32768,  # Context window
+            "num_ctx": int(os.environ.get("OLLAMA_NUM_CTX", "131072")),  # Context window
         }
     )
 
@@ -698,7 +740,7 @@ def strip_ai_preamble(text):
 
     # Look for the first proper transcript line: **[MM:SS] SPEAKER_
     # This pattern matches: **[00:00] SPEAKER_00:**
-    match = re.search(r'\*\*\[\d+:\d+\]\s*SPEAKER_', text)
+    match = re.search(r'\*\*\[\d+:\d{2}(?::\d{2})?\]\s*SPEAKER_', text)
 
     if match:
         # Found a proper transcript start - strip everything before it
@@ -712,7 +754,7 @@ def strip_ai_preamble(text):
 
     # No proper transcript marker found - try alternative patterns
     # Some models might use [MM:SS] SPEAKER_ without the bold
-    match = re.search(r'\[\d+:\d+\]\s*SPEAKER_', text)
+    match = re.search(r'\[\d+:\d{2}(?::\d{2})?\]\s*SPEAKER_', text)
     if match:
         cleaned = text[match.start():]
         stripped_chars = match.start()
@@ -755,8 +797,8 @@ def validate_output_quality(input_text, output_text, provider):
             issues.append(f"Content expansion: {ratio*100:.0f}% of original length ({output_words}/{input_words} words)")
     
     # Check 2: Timestamp preservation
-    input_timestamps = len(re.findall(r'\[\d+:\d+\]', input_text))
-    output_timestamps = len(re.findall(r'\[\d+:\d+\]', output_text))
+    input_timestamps = len(re.findall(r'\[\d+:\d{2}(?::\d{2})?\]', input_text))
+    output_timestamps = len(re.findall(r'\[\d+:\d{2}(?::\d{2})?\]', output_text))
     
     if input_timestamps > 0:
         ts_ratio = output_timestamps / input_timestamps
@@ -795,7 +837,6 @@ def process_single_combination(transcript_path, provider, api_keys, mode='hosted
     with open(transcript_path, 'r', encoding='utf-8') as f:
         transcript = f.read()
 
-    # Get output file paths for potential cleanup
     basename, transcriber = extract_transcriber_from_filename(transcript_path)
     # Note: outputs are stored under outputs/<basename>/...
     output_md = Path("outputs") / basename / f"{basename}_{transcriber}_{provider}.md"
@@ -807,14 +848,18 @@ def process_single_combination(transcript_path, provider, api_keys, mode='hosted
         if mode == 'local':
             corrected = process_with_local_model(transcript, provider)
         elif provider in api_keys.get('anthropic', {}):
-            corrected = process_with_anthropic_direct(transcript, api_keys['anthropic'][provider], provider)
+            corrected = run_with_retries(
+                lambda: process_with_anthropic_direct(transcript, api_keys['anthropic'][provider], provider))
         elif provider in api_keys.get('google', {}):
-            corrected = process_with_google_direct(transcript, api_keys['google'][provider], provider)
+            corrected = run_with_retries(
+                lambda: process_with_google_direct(transcript, api_keys['google'][provider], provider))
         elif provider in api_keys.get('direct', {}):
             # Use direct API if available (better for newly released models)
-            corrected = process_with_direct_api(transcript, api_keys['direct'][provider], provider)
+            corrected = run_with_retries(
+                lambda: process_with_direct_api(transcript, api_keys['direct'][provider], provider))
         else:
-            corrected = process_with_openrouter(transcript, api_keys['openrouter'], provider)
+            corrected = run_with_retries(
+                lambda: process_with_openrouter(transcript, api_keys['openrouter'], provider))
 
         # Strip any thinking/preamble from the output (reasoning models often include this)
         if corrected:
@@ -822,31 +867,13 @@ def process_single_combination(transcript_path, provider, api_keys, mode='hosted
     except Exception as e:
         elapsed = time.time() - start_time
         print(f"      {failure(f'Processing failed ({elapsed:.1f}s): {e}')}")
-        
-        # Clean up any partial files that may have been created
-        for partial_file in [output_md]:
-            if partial_file.exists():
-                try:
-                    partial_file.unlink()
-                    print(f"      → Deleted partial file: {partial_file.name}")
-                except Exception as cleanup_error:
-                    print(f"      ⚠ Could not delete {partial_file.name}: {cleanup_error}")
-        
+        # The existing output file (if any) is left untouched: failures never
+        # destroy previously completed work.
         return None, elapsed
     
     if not corrected:
         elapsed = time.time() - start_time
         print(f"      {failure(f'Processing failed ({elapsed:.1f}s): No output generated')}")
-        
-        # Clean up any partial files
-        for partial_file in [output_md]:
-            if partial_file.exists():
-                try:
-                    partial_file.unlink()
-                    print(f"      → Deleted partial file: {partial_file.name}")
-                except Exception as cleanup_error:
-                    print(f"      ⚠ Could not delete {partial_file.name}: {cleanup_error}")
-        
         return None, elapsed
     
     # Validate output quality
@@ -1080,7 +1107,12 @@ def main():
         )
         return tp.name, proc, result, elapsed
 
-    parallel_workers = args.parallel if args.parallel > 0 else len(jobs)
+    if args.mode == 'local':
+        # ollama serves one model at a time on the dual-3090 box; run sequentially
+        # unless the user explicitly asks for more workers.
+        parallel_workers = args.parallel if args.parallel > 0 else 1
+    else:
+        parallel_workers = args.parallel if args.parallel > 0 else len(jobs)
     if parallel_workers > 1:
         from concurrent.futures import ThreadPoolExecutor, as_completed
         import threading

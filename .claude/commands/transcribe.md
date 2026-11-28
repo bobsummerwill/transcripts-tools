@@ -30,6 +30,7 @@ When the user invokes this command:
    ```bash
    python3 scripts/process_single_transcribe_and_diarize.py <audio_file> --transcribers <transcribers>
    ```
+   Existing outputs are skipped unless `--force` is passed.
 
 4. **Report results**:
    - Output: `intermediates/<episode>/<episode>_<transcriber>.md`

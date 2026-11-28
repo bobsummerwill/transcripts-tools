@@ -50,7 +50,7 @@ coverage.xml
 .hypothesis/
 .pytest_cache/
 
-# Virtual environments (created by install_packages_and_venv.sh)
+# Virtual environments (created by install_venv.sh)
 venv
 venv-nvidia/
 venv-amd/
