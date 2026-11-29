@@ -459,15 +459,21 @@ fi
 
 if [ "$OS_TYPE" = "macos" ]; then
     sed -i '' 's/use_auth_token/token/g' "$WHISPERX_VADS"
-    sed -i '' '412s/use_auth_token=None/token=None/' "$WHISPERX_ASR"
+    sed -i '' 's/use_auth_token/token/g' "$WHISPERX_ASR"
 else
     sed -i 's/use_auth_token/token/g' "$WHISPERX_VADS"
-    sed -i '412s/use_auth_token=None/token=None/' "$WHISPERX_ASR"
+    sed -i 's/use_auth_token/token/g' "$WHISPERX_ASR"
 fi
 
 VADS_COUNT=$(grep -c "use_auth_token" "$WHISPERX_VADS" || true)
 if [ "$VADS_COUNT" -ne 0 ]; then
     echo -e "${RED}ERROR: Patch verification failed for vads/pyannote.py${NC}"
+    exit 1
+fi
+
+ASR_COUNT=$(grep -c "use_auth_token" "$WHISPERX_ASR" || true)
+if [ "$ASR_COUNT" -ne 0 ]; then
+    echo -e "${RED}ERROR: Patch verification failed for asr.py (${ASR_COUNT} call sites left)${NC}"
     exit 1
 fi
 

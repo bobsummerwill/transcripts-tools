@@ -17,8 +17,11 @@ against whisperx `main` (v3.8.6), pyannote `main`, and torchcodec `#995`.
 argument, so an unpatched wheel fails when the model is loaded — every
 `whisperx` run, not just diarization.
 
-**Applied by:** `install_venv.sh` step 5 — `sed` on `whisperx/asr.py` and
-`whisperx/vads/pyannote.py`.
+**Applied by:** `install_venv.sh` step 5 — an in-place rename of
+`use_auth_token` to `token` in both `whisperx/asr.py` and
+`whisperx/vads/pyannote.py`, then a count check on each file (the install fails
+loudly if any call site survives). The rename is position-independent, so a
+wheel that moves the call sites still patches correctly.
 
 **Upstream:** [m-bain/whisperX#1407](https://github.com/m-bain/whisperX/pull/1407)
 (closed unmerged; `main` still carries both call sites).
@@ -30,8 +33,8 @@ python3 -c "import whisperx, pathlib; p = pathlib.Path(whisperx.__file__).parent
 print([f for f in ('asr.py','vads/pyannote.py') if 'use_auth_token' in (p/f).read_text()])"
 ```
 
-**Known fragility:** the `asr.py` edit targets a hardcoded line number (412)
-and is not verified after patching — only `vads/pyannote.py` is grepped.
+Checked against `v3.7.6` and `main`: both patch to zero remaining call sites
+and still parse as Python.
 
 ## Live patch 2 — `torch.load` `weights_only`
 
